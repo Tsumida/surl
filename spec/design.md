@@ -282,7 +282,7 @@ CREATE TABLE IF NOT EXISTS `mapping_deleted` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'archive record id',
   `origin_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'origin row id in mapping table',
   `short_code` varchar(12) NOT NULL DEFAULT '' COMMENT 'base62 short code',
-  `status` tinyint unsigned NOT NULL DEFAULT 0 COMMENT '3:Deleted',
+  `status` tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0:Draft 1:Working 2:Disabled 3:Deleted',
   `long_url` varchar(1024) NOT NULL DEFAULT '' COMMENT 'origin url',
   `expire_at` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'expire time in ms',
   `click_count` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'redirect count before deletion',
@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS `mapping_deleted` (
 - `/create`: insert into `mapping` with `status=0`, then async/sync move to `status=1`.
 - `/disable`: `UPDATE mapping SET status=2, version=version+1, updated_at=? WHERE id=? AND version=?`.
 - `/enable`: `UPDATE mapping SET status=1, version=version+1, updated_at=? WHERE id=? AND version=?`.
-- `/delete`: transactionally insert into `mapping_deleted` then delete from `mapping`.
+- `/delete`: transactionally insert into `mapping_deleted` with `status=3` then delete from `mapping`.
 - `/map`: increment click count only for `status=1` and non-expired rows:
   `UPDATE mapping SET click_count=click_count+1, updated_at=? WHERE id=? AND status=1 AND (expire_at=0 OR expire_at>?)`.
 

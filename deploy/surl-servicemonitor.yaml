@@ -1,19 +1,19 @@
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: logs-demo
+  name: surl
   namespace: test
   labels:
     release: kube-prometheus-stack
-    app: logs-demo
+    app: surl
 spec:
   namespaceSelector:
     matchNames:
       - test
   selector:
     matchLabels:
-      app: logs-demo
+      app: surl
   endpoints:
-    - port: metrics
-      path: /metrics
+    - port: http
+      path: /health
       interval: 30s

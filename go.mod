@@ -1,6 +1,6 @@
 module github.com/tsumida/surl
 
-go 1.26
+go 1.24
 
 require (
 	connectrpc.com/connect v1.19.1

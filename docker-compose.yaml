@@ -3,7 +3,7 @@ services:
     image: mysql:8.0.44
     environment:
       MYSQL_ROOT_PASSWORD: helloworld
-      MYSQL_DATABASE: test
+      MYSQL_DATABASE: surl
     ports:
       - "3306:3306"
     volumes:
