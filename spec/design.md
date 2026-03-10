@@ -6,7 +6,8 @@ This document specifies the overall architecture and data model for Surl.
 
 # Requirements
 
-- We use `github.com/tsumida/lunaship` as golang framework (Logging, tracing & metric). See `main.go` and lunaship for details. 
+This is the code style and requirements for Surl:
+- We use `github.com/tsumida/lunaship` as golang framework (Logging, tracing & metric). See scaffol under `main.go` and lunaship for details. 
 - We use MySQL 8.0 for date persistence.
 - We use redis for caching. 
 - We use `protobuf` to define API, request, response and data models. See `api.proto` for details.

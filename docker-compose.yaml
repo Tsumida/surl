@@ -23,14 +23,37 @@ services:
       interval: 1s
       timeout: 1s
       retries: 20
-      
+
   jaeger:
     image: jaegertracing/jaeger:2.13.0
     container_name: jaeger
     ports:
-      - "16686:16686"   # Jaeger Web UI
-      - "4317:4317"     # OTLP gRPC
-      - "4318:4318"     # OTLP HTTP
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
     environment:
       - COLLECTOR_OTLP_ENABLED=true
     restart: unless-stopped
+
+  surl:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      BIND_ADDR: ":8080"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: helloworld
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: surl
+      REDIS_ADDR: redis:6379
+      REDIS_PWD: ""
+    ports:
+      - "8080:8080"

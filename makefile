@@ -17,6 +17,12 @@ LOCAL_COMPOSE := $(PROJECT_ROOT)/docker-compose.yaml
 pb:
 	@buf generate -v
 
+model:
+	@cd $(PROJECT_ROOT)/tools/modelgen && GOCACHE=$(PROJECT_ROOT)/tmp/.gocache GOMODCACHE=$(PROJECT_ROOT)/tmp/.gomodcache go run .
+
+ut:
+	@go test -v -count=1 ./internal/...
+
 build:
 	@mkdir -p $(IMAGE_TAR_DIR)
 	@docker build -t $(IMAGE_NAME) -f $(PROJECT_ROOT)/Dockerfile $(PROJECT_ROOT)
@@ -48,8 +54,13 @@ redis-down:
 	@docker-compose -f $(LOCAL_COMPOSE) stop redis
 	@echo "redis stopped"
 
-dev-up: mysql-up redis-up
+dev-up:
+	@docker-compose -f $(LOCAL_COMPOSE) up -d mysql redis jaeger surl
+	@echo "dev env is up"
 
+dev-down:
+	@docker-compose -f $(LOCAL_COMPOSE) down
+	@echo "dev env is down"
 
 deploy-test:
 ifeq ($(IMPORT),1)

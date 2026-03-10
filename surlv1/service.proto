@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+package surl.v1;
+
+option go_package = "github.com/tsumida/surl/gen/surlv1;surlv1";
+
+//
+enum MappingStatus {
+  MAPPING_STATUS_UNSPECIFIED = 0;
+  MAPPING_STATUS_DRAFT = 1;
+  MAPPING_STATUS_WORKING = 2;
+  MAPPING_STATUS_DISABLED = 3;
+  MAPPING_STATUS_DELETED = 4;
+}
+
+//
+message UrlMapping {
+  uint64 id = 1;
+  string short_code = 2;
+  MappingStatus status = 3;
+  string long_url = 4;
+  uint64 expire_at = 5;
+  uint64 click_count = 6;
+  uint64 created_at = 7;
+  uint64 updated_at = 8;
+  uint64 deleted_at = 9;
+  uint64 version = 10;
+}
+
+//
+message BizErrorDetail {
+  int32 biz_code = 1;
+  string biz_msg = 2;
+}
+
+//
+message CreateReq {
+  string long_url = 1;
+  uint64 expire_at = 2;
+}
+
+//
+message CreateRsp {
+  UrlMapping mapping = 1;
+}
+
+//
+message EnableReq {
+  uint64 id = 1;
+}
+
+//
+message EnableRsp {
+  UrlMapping mapping = 1;
+}
+
+//
+message DisableReq {
+  uint64 id = 1;
+}
+
+//
+message DisableRsp {
+  UrlMapping mapping = 1;
+}
+
+//
+message DeleteReq {
+  uint64 id = 1;
+}
+
+//
+message DeleteRsp {}
+
+//
+message GetReq {
+  uint64 id = 1;
+}
+
+//
+message GetRsp {
+  UrlMapping mapping = 1;
+}
+
+//
+message MapReq {
+  string short_code = 1;
+}
+
+//
+message MapRsp {
+  UrlMapping mapping = 1;
+}
+
+//
+service SurlService {
+  // 
+  rpc Create(CreateReq) returns (CreateRsp);
+  // 
+  rpc Enable(EnableReq) returns (EnableRsp);
+  //
+  rpc Disable(DisableReq) returns (DisableRsp);
+  //
+  rpc Delete(DeleteReq) returns (DeleteRsp);
+  //
+  rpc Get(GetReq) returns (GetRsp);
+  //
+  rpc Map(MapReq) returns (MapRsp);
+}

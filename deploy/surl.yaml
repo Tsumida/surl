@@ -30,6 +30,10 @@ spec:
           env:
             - name: BIND_ADDR
               value: ":8080"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://jaeger-remote:4318"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "http/protobuf"
             - name: MYSQL_HOST
               value: "192.168.0.120"
             - name: MYSQL_PORT
