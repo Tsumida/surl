@@ -103,6 +103,10 @@ func (r *fakeRepo) GetByShortCode(_ context.Context, shortCode string) (*domain.
 	return nil, store.ErrNotFound
 }
 
+func (r *fakeRepo) GetMetaByShortCode(ctx context.Context, shortCode string) (*domain.Mapping, error) {
+	return r.GetByShortCode(ctx, shortCode)
+}
+
 func (r *fakeRepo) UpdateStatus(_ context.Context, id uint64, status domain.Status, updatedAt uint64) (*domain.Mapping, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -133,27 +137,6 @@ func (r *fakeRepo) Delete(_ context.Context, id uint64, deletedAt uint64) error 
 	return nil
 }
 
-func (r *fakeRepo) IncrementClickByShortCode(_ context.Context, shortCode string, nowMS uint64) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, item := range r.active {
-		if item.ShortCode != shortCode {
-			continue
-		}
-		if item.Status != domain.StatusWorking {
-			return false, nil
-		}
-		if item.ExpireAt != 0 && item.ExpireAt <= nowMS {
-			return false, nil
-		}
-		item.ClickCount++
-		item.UpdatedAt = nowMS
-		item.Version++
-		return true, nil
-	}
-	return false, nil
-}
-
 type fakeCache struct {
 	mu      sync.Mutex
 	entries map[string]*cache.Entry
@@ -176,7 +159,13 @@ func (c *fakeCache) Get(_ context.Context, shortCode string) (*cache.Entry, bool
 func (c *fakeCache) SetMapping(_ context.Context, shortCode string, mapping *domain.Mapping, _ time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[shortCode] = &cache.Entry{Dummy: false, Mapping: mapping.Clone()}
+	c.entries[shortCode] = &cache.Entry{
+		Dummy:     false,
+		LongURL:   mapping.LongURL,
+		Status:    uint8(mapping.Status),
+		ExpireAt:  mapping.ExpireAt,
+		UpdatedAt: mapping.UpdatedAt,
+	}
 	return nil
 }
 
@@ -198,10 +187,19 @@ func cloneEntry(in *cache.Entry) *cache.Entry {
 	if in == nil {
 		return nil
 	}
-	return &cache.Entry{Dummy: in.Dummy, Mapping: in.Mapping.Clone()}
+	return &cache.Entry{
+		Dummy:     in.Dummy,
+		LongURL:   in.LongURL,
+		Status:    in.Status,
+		ExpireAt:  in.ExpireAt,
+		UpdatedAt: in.UpdatedAt,
+	}
 }
 
 func TestServiceCreateGetMapFlow(t *testing.T) {
+	// Description: create + get + map basic flow should work, and /map should be read-only for click_count.
+	// Procedure: create a mapping, fetch it by id, then call /map once.
+	// Expectation: mapping long_url is returned, and click_count remains 0 (async counting).
 	ready.Set(true)
 	repo := newFakeRepo()
 	fcache := newFakeCache()
@@ -220,13 +218,16 @@ func TestServiceCreateGetMapFlow(t *testing.T) {
 	assert.Equal(t, created.ShortCode, got.ShortCode)
 	assert.Equal(t, uint64(0), got.ClickCount)
 
-	mapped, err := svc.Map(context.Background(), created.ShortCode)
+	mapped, err := svc.Map(context.Background(), created.ShortCode, "req-1")
 	require.NoError(t, err)
 	assert.Equal(t, "www.baidu.com?k=v", mapped.LongURL)
-	assert.Equal(t, uint64(1), mapped.ClickCount)
+	assert.Equal(t, uint64(0), mapped.ClickCount)
 }
 
 func TestServiceDisableEnableAndMapContract(t *testing.T) {
+	// Description: /map should return not-found when mapping is disabled, and succeed after re-enabled.
+	// Procedure: create a mapping, disable it, call /map (expect not-found), enable it, call /map again.
+	// Expectation: disabled mapping is not mappable; enabled mapping is mappable.
 	ready.Set(true)
 	repo := newFakeRepo()
 	fcache := newFakeCache()
@@ -240,7 +241,7 @@ func TestServiceDisableEnableAndMapContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.StatusDisabled, disabled.Status)
 
-	_, err = svc.Map(context.Background(), created.ShortCode)
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-1")
 	require.Error(t, err)
 	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
 
@@ -248,11 +249,14 @@ func TestServiceDisableEnableAndMapContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.StatusWorking, enabled.Status)
 
-	_, err = svc.Map(context.Background(), created.ShortCode)
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-2")
 	require.NoError(t, err)
 }
 
 func TestServiceDeleteAndGetDeletedHistory(t *testing.T) {
+	// Description: delete should move the mapping into deleted history and Get should return deleted mapping.
+	// Procedure: create a mapping, delete it, then Get by the same id.
+	// Expectation: Get returns mapping with StatusDeleted and non-zero deleted_at.
 	ready.Set(true)
 	repo := newFakeRepo()
 	fcache := newFakeCache()
@@ -273,6 +277,9 @@ func TestServiceDeleteAndGetDeletedHistory(t *testing.T) {
 }
 
 func TestServiceMapCacheHitPositiveAndNegative(t *testing.T) {
+	// Description: /map should use write-through positive cache and negative cache for not-found.
+	// Procedure: map an existing short_code twice, then map a missing short_code twice.
+	// Expectation: existing short_code does not trigger DB lookup; missing short_code triggers only one DB lookup.
 	ready.Set(true)
 	repo := newFakeRepo()
 	repo.lookupDelay = 10 * time.Millisecond
@@ -283,20 +290,23 @@ func TestServiceMapCacheHitPositiveAndNegative(t *testing.T) {
 	created, err := svc.Create(context.Background(), "www.baidu.com", 0)
 	require.NoError(t, err)
 
-	_, err = svc.Map(context.Background(), created.ShortCode)
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-1")
 	require.NoError(t, err)
-	_, err = svc.Map(context.Background(), created.ShortCode)
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-2")
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), repo.lookupCount.Load(), "positive cache should avoid second DB lookup")
+	assert.Equal(t, int64(0), repo.lookupCount.Load(), "write-through cache should avoid DB lookup on /map")
 
-	_, err = svc.Map(context.Background(), "NotExist88")
+	_, err = svc.Map(context.Background(), "NotExist88", "req-3")
 	require.Error(t, err)
-	_, err = svc.Map(context.Background(), "NotExist88")
+	_, err = svc.Map(context.Background(), "NotExist88", "req-4")
 	require.Error(t, err)
-	assert.Equal(t, int64(2), repo.lookupCount.Load(), "negative cache should avoid repeated DB lookups")
+	assert.Equal(t, int64(1), repo.lookupCount.Load(), "negative cache should avoid repeated DB lookups")
 }
 
 func TestServiceMapSingleflightOnMiss(t *testing.T) {
+	// Description: concurrent /map calls on cache-miss should be collapsed by singleflight.
+	// Procedure: delete cache entry, then call /map concurrently from multiple goroutines.
+	// Expectation: only one DB lookup is performed.
 	ready.Set(true)
 	repo := newFakeRepo()
 	repo.lookupDelay = 80 * time.Millisecond
@@ -316,7 +326,7 @@ func TestServiceMapSingleflightOnMiss(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, callErr := svc.Map(context.Background(), created.ShortCode)
+			_, callErr := svc.Map(context.Background(), created.ShortCode, "req-worker")
 			errCh <- callErr
 		}()
 	}
@@ -330,6 +340,9 @@ func TestServiceMapSingleflightOnMiss(t *testing.T) {
 }
 
 func TestServiceMapExpiredAndValidation(t *testing.T) {
+	// Description: create input validation and expired mapping behavior.
+	// Procedure: create with empty url (expect bad request); create with near-future expire_at, advance clock beyond expire, call /map.
+	// Expectation: invalid create is rejected; expired mapping is not mappable.
 	ready.Set(true)
 	repo := newFakeRepo()
 	fcache := newFakeCache()
@@ -345,7 +358,7 @@ func TestServiceMapExpiredAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	clock.Set(1700000000200)
 
-	_, err = svc.Map(context.Background(), created.ShortCode)
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-1")
 	require.Error(t, err)
 	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
 }

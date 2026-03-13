@@ -11,15 +11,19 @@ import (
 	"connectrpc.com/connect"
 	"github.com/tsumida/lunaship/infra"
 	"github.com/tsumida/lunaship/interceptor"
+	lunakafka "github.com/tsumida/lunaship/kafka"
+	"github.com/tsumida/lunaship/log"
 	lunaredis "github.com/tsumida/lunaship/redis"
 	"github.com/tsumida/lunaship/service"
 	"github.com/tsumida/lunaship/utils"
 	"github.com/tsumida/surl/gen/surlv1/surlv1connect"
 	"github.com/tsumida/surl/internal/surl/app"
 	"github.com/tsumida/surl/internal/surl/cache"
+	"github.com/tsumida/surl/internal/surl/count"
 	"github.com/tsumida/surl/internal/surl/ready"
 	"github.com/tsumida/surl/internal/surl/store"
 	"github.com/tsumida/surl/internal/surl/transport"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
@@ -48,6 +52,20 @@ func main() {
 		repo := store.NewMySQLRepository(db)
 		redisCache := cache.NewRedisCache()
 		appService = app.NewService(repo, redisCache)
+		appService.SetConfig(loadAppConfigFromEnv())
+		appService.SetReqDeduper(redisCache)
+		appService.SetRuntimeCleaner(redisCache)
+
+		kafkaBrokers := strings.TrimSpace(os.Getenv("KAFKA_BROKERS"))
+		if kafkaBrokers != "" {
+			topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
+			producer, err := count.NewKafkaProducer(kafkaBrokers, lunakafka.DefaultConfig(), topic)
+			if err != nil {
+				log.GlobalLog().Warn("failed to init kafka producer; /map will be lossy", zap.Error(err))
+			} else {
+				appService.SetClickProducer(producer)
+			}
+		}
 
 		rpcPath, rpcHandler := transport.NewConnectHandler(
 			appService,
@@ -104,6 +122,29 @@ func main() {
 		},
 		bootstrap,
 	)
+}
+
+func loadAppConfigFromEnv() app.Config {
+	cfg := app.DefaultConfig()
+	parse := func(key string, dst *time.Duration) {
+		raw := strings.TrimSpace(os.Getenv(key))
+		if raw == "" {
+			return
+		}
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			log.GlobalLog().Warn("invalid duration env, using default", zap.String("key", key), zap.String("value", raw), zap.Error(err))
+			return
+		}
+		*dst = d
+	}
+
+	parse("SURL_POSITIVE_CACHE_TTL", &cfg.PositiveCacheTTL)
+	parse("SURL_NEGATIVE_BASE_TTL", &cfg.NegativeBaseTTL)
+	parse("SURL_NEGATIVE_MAX_JITTER", &cfg.NegativeMaxJitter)
+	parse("SURL_REQ_DEDUP_TTL", &cfg.ReqDedupTTL)
+	parse("SURL_TOMBSTONE_TTL", &cfg.TombstoneTTL)
+	return cfg
 }
 
 func localBaseURL(bindAddr string) string {

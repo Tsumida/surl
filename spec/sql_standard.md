@@ -47,3 +47,12 @@ UPDATE spot set balance = balance + "100.0" where id = 1;
 -- good
 UPDATE spot set balance = balance + CAST("100.0" as DECIMAL(65, 18)) where id = 1;
 ```
+
+# Verification 
+## Data check
+Add a python script under `tmp/data_check` that: 
+1. Generate 1000 mapping, with original url in form of `www.baidu.com?ki=vi` where i in [1, 1000].
+2. Record `http://127.0.0.1:8080/{short_url}` mapping and counting. 
+3. Keep calling `http://127.0.0.1:8080/{short_url}` until all mappings are verified.
+4. When test done, check both MySQL and Redis to make sure all data are correct.
+

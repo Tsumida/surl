@@ -85,11 +85,16 @@ message GetRsp {
 //
 message MapReq {
   string short_code = 1;
+  // req_id is used for click event deduplication (client retry should not double count).
+  string req_id = 2;
 }
 
 //
 message MapRsp {
-  UrlMapping mapping = 1;
+  // long_url is the redirect target.
+  string long_url = 1;
+  // updated_at is the mapping updated time (ms).
+  uint64 updated_at = 2;
 }
 
 //

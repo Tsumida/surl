@@ -60,11 +60,11 @@ func (h *RPCHandler) Get(ctx context.Context, req *connect.Request[surlv1.GetReq
 }
 
 func (h *RPCHandler) Map(ctx context.Context, req *connect.Request[surlv1.MapReq]) (*connect.Response[surlv1.MapRsp], error) {
-	mapping, err := h.svc.Map(ctx, req.Msg.GetShortCode())
+	mapping, err := h.svc.Map(ctx, req.Msg.GetShortCode(), req.Msg.GetReqId())
 	if err != nil {
 		return nil, bizerr.ToConnect(err)
 	}
-	return connect.NewResponse(&surlv1.MapRsp{Mapping: toProtoMapping(mapping)}), nil
+	return connect.NewResponse(&surlv1.MapRsp{LongUrl: mapping.LongURL, UpdatedAt: mapping.UpdatedAt}), nil
 }
 
 func NewConnectHandler(svc *app.Service, opts ...connect.HandlerOption) (string, http.Handler) {

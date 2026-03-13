@@ -236,3 +236,11 @@ Purpose: rebuild Redis from MySQL after Redis loss, cache purge, or to fix drift
 - `consumer_replay_skipped_total`: replay detected by `offset <= last_applied_offset`.
 - `consumer_redis_apply_errors_total`.
 - Kafka lag for `surl-count-event`.
+
+# Verification 
+
+## Integration test
+
+We can use `tmp/create.sh` to create a new mapping, and `curl -vvv -sS http://127.0.0.1:8080/{short_code}` to get the actual URL. 
+
+We then check both MySQL and Redis to verify the click count is updated correctly, and that duplicate requests with the same `req_id` do not increase the count.

@@ -1,6 +1,8 @@
 package transport
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -58,7 +60,10 @@ func (h *RootHandler) handleRedirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shortCode := strings.TrimPrefix(r.URL.Path, "/")
-	resp, err := h.mapClient.Map(r.Context(), connect.NewRequest(&surlv1.MapReq{ShortCode: shortCode}))
+	resp, err := h.mapClient.Map(r.Context(), connect.NewRequest(&surlv1.MapReq{
+		ShortCode: shortCode,
+		ReqId:     reqIDFromRequest(r),
+	}))
 	if err != nil {
 		status := http.StatusNotFound
 		bizCode := bizerr.ExtractBizCode(err)
@@ -72,12 +77,12 @@ func (h *RootHandler) handleRedirect(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	mapping := resp.Msg.GetMapping()
-	if mapping == nil || mapping.GetLongUrl() == "" {
+	longURL := resp.Msg.GetLongUrl()
+	if longURL == "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	http.Redirect(w, r, mapping.GetLongUrl(), http.StatusFound)
+	http.Redirect(w, r, longURL, http.StatusFound)
 }
 
 func isShortCodePath(path string) bool {
@@ -88,4 +93,19 @@ func isShortCodePath(path string) bool {
 		return false
 	}
 	return !strings.Contains(strings.TrimPrefix(path, "/"), "/")
+}
+
+func reqIDFromRequest(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(r.Header.Get("X-Request-Id")); v != "" {
+		return v
+	}
+	// Best-effort fallback. If this fails, we will skip click event production.
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
 }

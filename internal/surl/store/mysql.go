@@ -54,19 +54,55 @@ func (mappingDeletedRow) TableName() string {
 	return "mapping_deleted"
 }
 
+type surlCountRow struct {
+	ID         uint64 `gorm:"column:id;primaryKey;autoIncrement"`
+	ShortCode  string `gorm:"column:short_code"`
+	ClickCount uint64 `gorm:"column:click_count"`
+	Version    uint64 `gorm:"column:version"`
+	CreatedAt  uint64 `gorm:"column:created_at"`
+	UpdatedAt  uint64 `gorm:"column:updated_at"`
+}
+
+func (surlCountRow) TableName() string {
+	return "surl_count"
+}
+
 func (r *mysqlRepository) Create(ctx context.Context, mapping *domain.Mapping) (*domain.Mapping, error) {
 	if r.db == nil {
 		return nil, fmt.Errorf("nil db")
 	}
 	row := fromDomain(mapping)
-	// SQL: INSERT INTO mapping (...) VALUES (...);
-	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
-		if isDuplicate(err) {
-			return nil, ErrConflict
+	// SQL (txn):
+	//   1) INSERT INTO mapping (...) VALUES (...);
+	//   2) INSERT INTO surl_count (...) VALUES (..., click_count=0);
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&row).Error; err != nil {
+			if isDuplicate(err) {
+				return ErrConflict
+			}
+			return err
 		}
+		count := surlCountRow{
+			ShortCode:  row.ShortCode,
+			ClickCount: 0,
+			Version:    1,
+			CreatedAt:  row.CreatedAt,
+			UpdatedAt:  row.UpdatedAt,
+		}
+		if err := tx.Create(&count).Error; err != nil {
+			if isDuplicate(err) {
+				return ErrConflict
+			}
+			return err
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	return toDomain(row), nil
+
+	m := toDomain(row)
+	m.ClickCount = 0
+	return m, nil
 }
 
 func (r *mysqlRepository) GetByID(ctx context.Context, id uint64) (*domain.Mapping, error) {
@@ -79,7 +115,13 @@ func (r *mysqlRepository) GetByID(ctx context.Context, id uint64) (*domain.Mappi
 	if err != nil {
 		return nil, err
 	}
-	return toDomain(row), nil
+	m := toDomain(row)
+	clickCount, err := r.getClickCountByShortCode(ctx, m.ShortCode)
+	if err != nil {
+		return nil, err
+	}
+	m.ClickCount = clickCount
+	return m, nil
 }
 
 func (r *mysqlRepository) GetDeletedByOriginID(ctx context.Context, originID uint64) (*domain.Mapping, error) {
@@ -105,7 +147,29 @@ func (r *mysqlRepository) GetByShortCode(ctx context.Context, shortCode string) 
 	if err != nil {
 		return nil, err
 	}
-	return toDomain(row), nil
+	m := toDomain(row)
+	clickCount, err := r.getClickCountByShortCode(ctx, m.ShortCode)
+	if err != nil {
+		return nil, err
+	}
+	m.ClickCount = clickCount
+	return m, nil
+}
+
+func (r *mysqlRepository) GetMetaByShortCode(ctx context.Context, shortCode string) (*domain.Mapping, error) {
+	var row mappingRow
+	// SQL: SELECT * FROM mapping WHERE short_code = ?;
+	err := r.db.WithContext(ctx).Where("short_code = ?", shortCode).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := toDomain(row)
+	// /map does not need click count.
+	m.ClickCount = 0
+	return m, nil
 }
 
 func (r *mysqlRepository) UpdateStatus(ctx context.Context, id uint64, status domain.Status, updatedAt uint64) (*domain.Mapping, error) {
@@ -128,8 +192,10 @@ func (r *mysqlRepository) UpdateStatus(ctx context.Context, id uint64, status do
 func (r *mysqlRepository) Delete(ctx context.Context, id uint64, deletedAt uint64) error {
 	// SQL (txn):
 	//   1) SELECT ... FROM mapping WHERE id=? FOR UPDATE;
-	//   2) INSERT INTO mapping_deleted (...) VALUES (..., status=Deleted);
-	//   3) DELETE FROM mapping WHERE id=?;
+	//   2) SELECT ... FROM surl_count WHERE short_code=? FOR UPDATE;
+	//   3) INSERT INTO mapping_deleted (...) VALUES (..., status=Deleted);
+	//   4) DELETE FROM mapping WHERE id=?;
+	//   5) DELETE FROM surl_count WHERE short_code=?;
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current mappingRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&current).Error
@@ -140,13 +206,22 @@ func (r *mysqlRepository) Delete(ctx context.Context, id uint64, deletedAt uint6
 			return err
 		}
 
+		var count surlCountRow
+		clickCount := uint64(0)
+		cerr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("short_code = ?", current.ShortCode).Take(&count).Error
+		if cerr == nil {
+			clickCount = count.ClickCount
+		} else if !errors.Is(cerr, gorm.ErrRecordNotFound) {
+			return cerr
+		}
+
 		deleted := mappingDeletedRow{
 			OriginID:   current.ID,
 			ShortCode:  current.ShortCode,
 			Status:     uint8(domain.StatusDeleted),
 			LongURL:    current.LongURL,
 			ExpireAt:   current.ExpireAt,
-			ClickCount: current.ClickCount,
+			ClickCount: clickCount,
 			Version:    current.Version + 1,
 			CreatedAt:  current.CreatedAt,
 			UpdatedAt:  deletedAt,
@@ -162,25 +237,11 @@ func (r *mysqlRepository) Delete(ctx context.Context, id uint64, deletedAt uint6
 		if err := tx.Delete(&mappingRow{}, "id = ?", id).Error; err != nil {
 			return err
 		}
+		if err := tx.Delete(&surlCountRow{}, "short_code = ?", current.ShortCode).Error; err != nil {
+			return err
+		}
 		return nil
 	})
-}
-
-func (r *mysqlRepository) IncrementClickByShortCode(ctx context.Context, shortCode string, nowMS uint64) (bool, error) {
-	updates := map[string]any{
-		"click_count": gorm.Expr("click_count + 1"),
-		"updated_at":  nowMS,
-		"version":     gorm.Expr("version + 1"),
-	}
-	// SQL: UPDATE mapping SET click_count=click_count+1, updated_at=?, version=version+1
-	//      WHERE short_code=? AND status=Working AND (expire_at=0 OR expire_at>?);
-	res := r.db.WithContext(ctx).Model(&mappingRow{}).
-		Where("short_code = ? AND status = ? AND (expire_at = 0 OR expire_at > ?)", shortCode, uint8(domain.StatusWorking), nowMS).
-		Updates(updates)
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
 }
 
 func fromDomain(m *domain.Mapping) mappingRow {
@@ -204,7 +265,7 @@ func toDomain(r mappingRow) *domain.Mapping {
 		Status:     domain.Status(r.Status),
 		LongURL:    r.LongURL,
 		ExpireAt:   r.ExpireAt,
-		ClickCount: r.ClickCount,
+		ClickCount: 0,
 		CreatedAt:  r.CreatedAt,
 		UpdatedAt:  r.UpdatedAt,
 		DeletedAt:  0,
@@ -225,6 +286,18 @@ func toDomainDeleted(r mappingDeletedRow) *domain.Mapping {
 		DeletedAt:  r.DeletedAt,
 		Version:    r.Version,
 	}
+}
+
+func (r *mysqlRepository) getClickCountByShortCode(ctx context.Context, shortCode string) (uint64, error) {
+	var row surlCountRow
+	err := r.db.WithContext(ctx).Where("short_code = ?", shortCode).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return row.ClickCount, nil
 }
 
 func isDuplicate(err error) bool {

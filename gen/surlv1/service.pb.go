@@ -685,8 +685,10 @@ func (x *GetRsp) GetMapping() *UrlMapping {
 }
 
 type MapReq struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ShortCode     string                 `protobuf:"bytes,1,opt,name=short_code,json=shortCode,proto3" json:"short_code,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ShortCode string                 `protobuf:"bytes,1,opt,name=short_code,json=shortCode,proto3" json:"short_code,omitempty"`
+	// req_id is used for click event deduplication (client retry should not double count).
+	ReqId         string `protobuf:"bytes,2,opt,name=req_id,json=reqId,proto3" json:"req_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -728,9 +730,19 @@ func (x *MapReq) GetShortCode() string {
 	return ""
 }
 
+func (x *MapReq) GetReqId() string {
+	if x != nil {
+		return x.ReqId
+	}
+	return ""
+}
+
 type MapRsp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mapping       *UrlMapping            `protobuf:"bytes,1,opt,name=mapping,proto3" json:"mapping,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// long_url is the redirect target.
+	LongUrl string `protobuf:"bytes,1,opt,name=long_url,json=longUrl,proto3" json:"long_url,omitempty"`
+	// updated_at is the mapping updated time (ms).
+	UpdatedAt     uint64 `protobuf:"varint,2,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -765,11 +777,18 @@ func (*MapRsp) Descriptor() ([]byte, []int) {
 	return file_surlv1_service_proto_rawDescGZIP(), []int{13}
 }
 
-func (x *MapRsp) GetMapping() *UrlMapping {
+func (x *MapRsp) GetLongUrl() string {
 	if x != nil {
-		return x.Mapping
+		return x.LongUrl
 	}
-	return nil
+	return ""
+}
+
+func (x *MapRsp) GetUpdatedAt() uint64 {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return 0
 }
 
 var File_surlv1_service_proto protoreflect.FileDescriptor
@@ -819,12 +838,15 @@ const file_surlv1_service_proto_rawDesc = "" +
 	"\x06GetReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\"7\n" +
 	"\x06GetRsp\x12-\n" +
-	"\amapping\x18\x01 \x01(\v2\x13.surl.v1.UrlMappingR\amapping\"'\n" +
+	"\amapping\x18\x01 \x01(\v2\x13.surl.v1.UrlMappingR\amapping\">\n" +
 	"\x06MapReq\x12\x1d\n" +
 	"\n" +
-	"short_code\x18\x01 \x01(\tR\tshortCode\"7\n" +
-	"\x06MapRsp\x12-\n" +
-	"\amapping\x18\x01 \x01(\v2\x13.surl.v1.UrlMappingR\amapping*\x9e\x01\n" +
+	"short_code\x18\x01 \x01(\tR\tshortCode\x12\x15\n" +
+	"\x06req_id\x18\x02 \x01(\tR\x05reqId\"B\n" +
+	"\x06MapRsp\x12\x19\n" +
+	"\blong_url\x18\x01 \x01(\tR\alongUrl\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x02 \x01(\x04R\tupdatedAt*\x9e\x01\n" +
 	"\rMappingStatus\x12\x1e\n" +
 	"\x1aMAPPING_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14MAPPING_STATUS_DRAFT\x10\x01\x12\x1a\n" +
@@ -876,24 +898,23 @@ var file_surlv1_service_proto_depIdxs = []int32{
 	1,  // 2: surl.v1.EnableRsp.mapping:type_name -> surl.v1.UrlMapping
 	1,  // 3: surl.v1.DisableRsp.mapping:type_name -> surl.v1.UrlMapping
 	1,  // 4: surl.v1.GetRsp.mapping:type_name -> surl.v1.UrlMapping
-	1,  // 5: surl.v1.MapRsp.mapping:type_name -> surl.v1.UrlMapping
-	3,  // 6: surl.v1.SurlService.Create:input_type -> surl.v1.CreateReq
-	5,  // 7: surl.v1.SurlService.Enable:input_type -> surl.v1.EnableReq
-	7,  // 8: surl.v1.SurlService.Disable:input_type -> surl.v1.DisableReq
-	9,  // 9: surl.v1.SurlService.Delete:input_type -> surl.v1.DeleteReq
-	11, // 10: surl.v1.SurlService.Get:input_type -> surl.v1.GetReq
-	13, // 11: surl.v1.SurlService.Map:input_type -> surl.v1.MapReq
-	4,  // 12: surl.v1.SurlService.Create:output_type -> surl.v1.CreateRsp
-	6,  // 13: surl.v1.SurlService.Enable:output_type -> surl.v1.EnableRsp
-	8,  // 14: surl.v1.SurlService.Disable:output_type -> surl.v1.DisableRsp
-	10, // 15: surl.v1.SurlService.Delete:output_type -> surl.v1.DeleteRsp
-	12, // 16: surl.v1.SurlService.Get:output_type -> surl.v1.GetRsp
-	14, // 17: surl.v1.SurlService.Map:output_type -> surl.v1.MapRsp
-	12, // [12:18] is the sub-list for method output_type
-	6,  // [6:12] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	3,  // 5: surl.v1.SurlService.Create:input_type -> surl.v1.CreateReq
+	5,  // 6: surl.v1.SurlService.Enable:input_type -> surl.v1.EnableReq
+	7,  // 7: surl.v1.SurlService.Disable:input_type -> surl.v1.DisableReq
+	9,  // 8: surl.v1.SurlService.Delete:input_type -> surl.v1.DeleteReq
+	11, // 9: surl.v1.SurlService.Get:input_type -> surl.v1.GetReq
+	13, // 10: surl.v1.SurlService.Map:input_type -> surl.v1.MapReq
+	4,  // 11: surl.v1.SurlService.Create:output_type -> surl.v1.CreateRsp
+	6,  // 12: surl.v1.SurlService.Enable:output_type -> surl.v1.EnableRsp
+	8,  // 13: surl.v1.SurlService.Disable:output_type -> surl.v1.DisableRsp
+	10, // 14: surl.v1.SurlService.Delete:output_type -> surl.v1.DeleteRsp
+	12, // 15: surl.v1.SurlService.Get:output_type -> surl.v1.GetRsp
+	14, // 16: surl.v1.SurlService.Map:output_type -> surl.v1.MapRsp
+	11, // [11:17] is the sub-list for method output_type
+	5,  // [5:11] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_surlv1_service_proto_init() }
