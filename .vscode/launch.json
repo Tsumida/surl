@@ -1,0 +1,18 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug integration test (current package)",
+            "type": "go",
+            "request": "launch",
+            "mode": "test",
+            "program": "${workspaceFolder}/integration",
+            "buildFlags": "-tags=integration",
+            "args": [
+                "-test.v",
+                "-test.run",
+                "TestLifecycleIntegration"
+            ]
+        }
+    ]
+}

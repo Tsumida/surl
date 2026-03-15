@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: surl
+  namespace: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: surl
+  template:
+    metadata:
+      labels:
+        app: surl
+    spec:
+      containers:
+        - name: surl
+          image: surl:latest
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: BIND_ADDR
+              value: ":8080"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://jaeger-remote:4318"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "http/protobuf"
+            - name: MYSQL_HOST
+              value: "192.168.0.120"
+            - name: MYSQL_PORT
+              value: "3306"
+            - name: MYSQL_USER
+              value: "root"
+            - name: MYSQL_PASSWORD
+              value: "helloworld"
+            - name: MYSQL_DATABASE
+              value: "surl"
+            - name: REDIS_ADDR
+              value: "192.168.0.120:6379"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: surl
+  namespace: test
+  labels:
+    app: surl
+spec:
+  selector:
+    app: surl
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
