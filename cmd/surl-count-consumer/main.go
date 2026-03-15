@@ -5,20 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/IBM/sarama"
+	redis "github.com/redis/go-redis/v9"
 	"github.com/tsumida/lunaship/infra"
 	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
 	lunaredis "github.com/tsumida/lunaship/redis"
+	"github.com/tsumida/lunaship/service"
 	"github.com/tsumida/lunaship/utils"
 	"github.com/tsumida/surl/internal/surl/cache"
 	"github.com/tsumida/surl/internal/surl/count"
 	"github.com/tsumida/surl/internal/surl/metrics"
 	"go.uber.org/zap"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -56,6 +60,19 @@ type mappingActiveRow struct {
 
 func (mappingActiveRow) TableName() string { return "mapping" }
 
+type appConfig struct {
+	bindAddr      string
+	brokers       string
+	consumerGroup string
+	topic         string
+}
+
+type appRuntime struct {
+	cfg        appConfig
+	db         *gorm.DB
+	countCache cache.CountCache
+}
+
 func main() {
 	if os.Getenv("LOG_FILE") == "" {
 		_ = os.Setenv("LOG_FILE", "./tmp/log.log")
@@ -71,44 +88,71 @@ func main() {
 }
 
 func run() error {
-	brokers := strings.TrimSpace(os.Getenv("KAFKA_BROKERS"))
-	if brokers == "" {
-		return fmt.Errorf("KAFKA_BROKERS is required")
+	cfg, mysqlConf, redisConf, err := prepareConfig()
+	if err != nil {
+		return err
 	}
-	consumerGroup := utils.StrOrDefault(os.Getenv("KAFKA_CONSUMER_GROUP"), "surl-count-consumer")
-	topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
 
-	mysqlConf := infra.LoadMySQLConfFromEnv(false)
-	redisConf := lunaredis.LoadRedisConfigFromEnv()
-
-	infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
-
-	if err := infra.InitMySQL(mysqlConf, gorm.Config{Logger: infra.NewMySQLGormLogger(mysqlConf)}, func(db *gorm.DB) error {
-		if db == nil {
-			return fmt.Errorf("nil mysql db")
+	bootstrap := func() error {
+		runtime, err := prepareRuntime(cfg)
+		if err != nil {
+			return err
 		}
+
+		go func() {
+			if err := startConsumer(context.Background(), runtime); err != nil {
+				log.GlobalLog().Panic("count consumer exited with error", zap.Error(err))
+			}
+		}()
 		return nil
-	}); err != nil {
-		return fmt.Errorf("init mysql: %w", err)
-	}
-	if err := lunaredis.InitRedis(context.Background(), redisConf, time.Second, 2); err != nil {
-		return fmt.Errorf("init redis: %w", err)
 	}
 
-	db := infra.GlobalMySQL()
-	if db == nil {
-		return fmt.Errorf("mysql not initialized")
+	svc := service.Service{
+		Path:           "/",
+		BindingAddress: cfg.bindAddr,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}),
 	}
-	redisCache := cache.NewRedisCache()
 
-	l := log.GlobalLog().With(zap.String("consumer_group", consumerGroup), zap.String("topic", topic))
+	svc.RunAfterInit(context.Background(), 10*time.Second,
+		func() error {
+			infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
+			return nil
+		},
+		func() error {
+			return infra.InitMySQL(
+				mysqlConf,
+				gorm.Config{Logger: infra.NewMySQLGormLogger(mysqlConf)},
+				func(db *gorm.DB) error {
+					if db == nil {
+						return fmt.Errorf("nil mysql db")
+					}
+					return nil
+				},
+			)
+		},
+		func() error {
+			return lunaredis.InitRedis(context.Background(), redisConf, time.Second, 2)
+		},
+		bootstrap,
+	)
+
+	return nil
+}
+
+func startConsumer(ctx context.Context, runtime *appRuntime) error {
+	l := log.GlobalLog().With(
+		zap.String("consumer_group", runtime.cfg.consumerGroup),
+		zap.String("topic", runtime.cfg.topic),
+	)
 	cfg := lunakafka.DefaultConfig()
-	cfg.Version = sarama.V2_8_0_0
+	cfg.Version = sarama.V4_1_0_0
 
 	kc := &lunakafka.KafkaConsumer{
-		Brokers:       brokers,
-		ConsumerGroup: consumerGroup,
-		Topic:         topic,
+		Brokers:       runtime.cfg.brokers,
+		ConsumerGroup: runtime.cfg.consumerGroup,
+		Topic:         runtime.cfg.topic,
 	}
 
 	wrapper := lunakafka.NewConsumerWrapper("surl-count-consumer", func(session sarama.ConsumerGroupSession, msg *sarama.ConsumerMessage) error {
@@ -117,71 +161,126 @@ func run() error {
 			metrics.ConsumerApplyLatencyMS.Observe(float64(time.Since(start).Milliseconds()))
 		}()
 
-		batch := &count.Batch{}
-		if err := json.Unmarshal(msg.Value, batch); err != nil {
-			l.Error("invalid kafka message payload", zap.Error(err))
-			// Poison messages should not block the partition forever.
-			session.MarkMessage(msg, "")
-			session.Commit()
-			return nil
-		}
-
-		incByShortCode, maxTSByShortCode := aggregateBatch(batch)
-		if len(incByShortCode) == 0 {
-			session.MarkMessage(msg, "")
-			session.Commit()
-			return nil
-		}
-
-		shortCodes := make([]string, 0, len(incByShortCode))
-		for sc := range incByShortCode {
-			shortCodes = append(shortCodes, sc)
-		}
-
-		deleted, err := loadDeletedShortCodes(session.Context(), db, shortCodes)
-		if err != nil {
-			metrics.ConsumerDBTxErrorsTotal.Inc()
+		if err := handleMessage(session, msg, runtime); err != nil {
 			return err
-		}
-		for sc := range deleted {
-			delete(incByShortCode, sc)
-			delete(maxTSByShortCode, sc)
-		}
-		if len(incByShortCode) == 0 {
-			session.MarkMessage(msg, "")
-			session.Commit()
-			return nil
-		}
-
-		appliedShortCodes := make([]string, 0, len(incByShortCode))
-		for sc := range incByShortCode {
-			appliedShortCodes = append(appliedShortCodes, sc)
-		}
-
-		applied, replay, err := applyInTx(session.Context(), db, consumerGroup, topic, uint32(msg.Partition), uint64(msg.Offset), incByShortCode, maxTSByShortCode)
-		if err != nil {
-			metrics.ConsumerDBTxErrorsTotal.Inc()
-			return fmt.Errorf("apply in tx: %w", err)
-		}
-		if replay {
-			metrics.ConsumerReplaySkippedTotal.Inc()
-		}
-
-		session.MarkMessage(msg, "")
-		session.Commit()
-
-		if applied {
-			if err := applyCountsToRedisBestEffort(session.Context(), db, redisCache, appliedShortCodes); err != nil {
-				metrics.ConsumerRedisApplyErrorsTotal.Inc()
-				l.Warn("failed to apply counts to redis", zap.Error(err))
-			}
 		}
 		return nil
 	})
 
 	l.Info("starting consumer")
-	if err := kc.Start(context.Background(), cfg, wrapper); err != nil {
+	if err := kc.Start(ctx, cfg, wrapper); err != nil {
 		return fmt.Errorf("start kafka consumer: %w", err)
+	}
+
+	return nil
+}
+
+func prepareConfig() (appConfig, mysql.Config, *redis.UniversalOptions, error) {
+	bindingAddr := utils.StrOrDefault(os.Getenv("SURL_COUNT_CONSUMER_BIND_ADDR"), "127.0.0.1:0")
+	brokers := strings.TrimSpace(os.Getenv("KAFKA_BROKERS"))
+	if brokers == "" {
+		return appConfig{}, mysql.Config{}, nil, fmt.Errorf("KAFKA_BROKERS is required")
+	}
+	consumerGroup := utils.StrOrDefault(os.Getenv("KAFKA_CONSUMER_GROUP"), "surl-count-consumer")
+	topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
+
+	mysqlConf := infra.LoadMySQLConfFromEnv(false)
+	redisConf := lunaredis.LoadRedisConfigFromEnv()
+
+	return appConfig{
+		bindAddr:      bindingAddr,
+		brokers:       brokers,
+		consumerGroup: consumerGroup,
+		topic:         topic,
+	}, mysqlConf, redisConf, nil
+}
+
+func prepareRuntime(cfg appConfig) (*appRuntime, error) {
+	db := infra.GlobalMySQL()
+	if db == nil {
+		return nil, fmt.Errorf("mysql not initialized")
+	}
+
+	return &appRuntime{
+		cfg:        cfg,
+		db:         db,
+		countCache: cache.NewRedisCache(),
+	}, nil
+}
+
+func handleMessage(session sarama.ConsumerGroupSession, msg *sarama.ConsumerMessage, runtime *appRuntime) error {
+	l := log.GlobalLog().With(
+		zap.String("consumer_group", runtime.cfg.consumerGroup),
+		zap.String("topic", runtime.cfg.topic),
+	)
+
+	batch := &count.Batch{}
+	if err := json.Unmarshal(msg.Value, batch); err != nil {
+		l.Error("invalid kafka message payload", zap.Error(err))
+		// Poison messages should not block the partition forever.
+		session.MarkMessage(msg, "")
+		session.Commit()
+		return nil
+	}
+
+	incByShortCode, maxTSByShortCode := aggregateBatch(batch)
+	if len(incByShortCode) == 0 {
+		session.MarkMessage(msg, "")
+		session.Commit()
+		return nil
+	}
+
+	shortCodes := make([]string, 0, len(incByShortCode))
+	for sc := range incByShortCode {
+		shortCodes = append(shortCodes, sc)
+	}
+
+	deleted, err := loadDeletedShortCodes(session.Context(), runtime.db, shortCodes)
+	if err != nil {
+		metrics.ConsumerDBTxErrorsTotal.Inc()
+		return err
+	}
+	for sc := range deleted {
+		delete(incByShortCode, sc)
+		delete(maxTSByShortCode, sc)
+	}
+	if len(incByShortCode) == 0 {
+		session.MarkMessage(msg, "")
+		session.Commit()
+		return nil
+	}
+
+	appliedShortCodes := make([]string, 0, len(incByShortCode))
+	for sc := range incByShortCode {
+		appliedShortCodes = append(appliedShortCodes, sc)
+	}
+
+	applied, replay, err := applyInTx(
+		session.Context(),
+		runtime.db,
+		runtime.cfg.consumerGroup,
+		runtime.cfg.topic,
+		uint32(msg.Partition),
+		uint64(msg.Offset),
+		incByShortCode,
+		maxTSByShortCode,
+	)
+	if err != nil {
+		metrics.ConsumerDBTxErrorsTotal.Inc()
+		return fmt.Errorf("apply in tx: %w", err)
+	}
+	if replay {
+		metrics.ConsumerReplaySkippedTotal.Inc()
+	}
+
+	session.MarkMessage(msg, "")
+	session.Commit()
+
+	if applied {
+		if err := applyCountsToRedisBestEffort(session.Context(), runtime.db, runtime.countCache, appliedShortCodes); err != nil {
+			metrics.ConsumerRedisApplyErrorsTotal.Inc()
+			l.Warn("failed to apply counts to redis", zap.Error(err))
+		}
 	}
 	return nil
 }

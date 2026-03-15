@@ -43,17 +43,12 @@ type ReqDeduper interface {
 	Mark(ctx context.Context, reqID string, ttl time.Duration) (bool, error)
 }
 
-// RuntimeCleaner removes runtime Redis keys and sets a tombstone on delete.
+// RuntimeCleaner removes runtime Redis keys on delete.
 type RuntimeCleaner interface {
-	DeleteRuntime(ctx context.Context, shortCode string, deletedAtMS uint64, tombstoneTTL time.Duration) error
+	DeleteRuntime(ctx context.Context, shortCode string) error
 }
 
 // CountCache is a derived cache for click counts (rebuilt from MySQL by preheat).
 type CountCache interface {
 	SetCount(ctx context.Context, shortCode string, count uint64, tsMS uint64) error
-}
-
-// TombstoneCache provides best-effort deletion guard for late events.
-type TombstoneCache interface {
-	GetTombstone(ctx context.Context, shortCode string) (deletedAtMS uint64, ok bool, err error)
 }

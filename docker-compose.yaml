@@ -59,6 +59,11 @@ services:
     volumes:
       # 持久化 KRaft 模式下的数据
       - kafka_kraft_data:/tmp/kraft-storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc ': >/dev/tcp/127.0.0.1/9092'"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
 
   surl:
     build:
@@ -70,10 +75,11 @@ services:
       redis:
         condition: service_healthy
       jaeger:
-        condition: service_healthy
+        condition: service_started
       kafka:
         condition: service_healthy
     environment:
+      APP_NAME: surl
       BIND_ADDR: ":8080"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
@@ -84,5 +90,39 @@ services:
       MYSQL_DATABASE: surl
       REDIS_ADDR: redis:6379
       REDIS_PWD: ""
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_COUNT_TOPIC: surl-count-event
     ports:
       - "8080:8080"
+
+  surl-count-consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["./surl-count-consumer"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      jaeger: 
+        condition: service_started
+    environment:
+      APP_NAME: surl-count-consumer
+      MYSQL_USER: root
+      MYSQL_PASSWORD: helloworld
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: surl
+      REDIS_ADDR: redis:6379
+      REDIS_PWD: ""
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_COUNT_TOPIC: surl-count-event
+      KAFKA_CONSUMER_GROUP: surl-count-consumer
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+
+volumes:
+  kafka_kraft_data:

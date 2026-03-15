@@ -29,7 +29,6 @@ const (
 	defaultNegativeBaseTTL   = 30 * time.Second
 	defaultNegativeMaxJitter = 5 * time.Second
 	defaultReqDedupTTL       = 24 * time.Hour
-	defaultTombstoneTTL      = 7 * 24 * time.Hour
 )
 
 type Config struct {
@@ -37,7 +36,6 @@ type Config struct {
 	NegativeBaseTTL   time.Duration
 	NegativeMaxJitter time.Duration
 	ReqDedupTTL       time.Duration
-	TombstoneTTL      time.Duration
 }
 
 func DefaultConfig() Config {
@@ -46,7 +44,6 @@ func DefaultConfig() Config {
 		NegativeBaseTTL:   defaultNegativeBaseTTL,
 		NegativeMaxJitter: defaultNegativeMaxJitter,
 		ReqDedupTTL:       defaultReqDedupTTL,
-		TombstoneTTL:      defaultTombstoneTTL,
 	}
 }
 
@@ -63,9 +60,6 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ReqDedupTTL <= 0 {
 		c.ReqDedupTTL = d.ReqDedupTTL
-	}
-	if c.TombstoneTTL <= 0 {
-		c.TombstoneTTL = d.TombstoneTTL
 	}
 	return c
 }
@@ -261,7 +255,7 @@ func (s *Service) Delete(ctx context.Context, id uint64) error {
 		return err
 	}
 	if s.cleaner != nil {
-		_ = s.cleaner.DeleteRuntime(ctx, current.ShortCode, now, s.cfg.TombstoneTTL)
+		_ = s.cleaner.DeleteRuntime(ctx, current.ShortCode)
 	} else {
 		_ = s.cache.Delete(ctx, current.ShortCode)
 	}
@@ -372,7 +366,7 @@ func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, re
 	}
 	now := uint64(s.clock.Now().UnixMilli())
 	if err := s.producer.Enqueue(ctx, count.Event{ReqID: reqID, ShortCode: shortCode, TSMS: now}); err != nil {
-		log.GlobalLog().Warn("failed to enqueue click event; skip", zap.String("req_id", reqID), zap.String("short_code", shortCode), zap.Error(err))
+		log.GlobalLog().Error("failed to enqueue click event; skip", zap.String("req_id", reqID), zap.String("short_code", shortCode), zap.Error(err))
 	}
 }
 

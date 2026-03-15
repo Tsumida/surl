@@ -143,7 +143,6 @@ func loadAppConfigFromEnv() app.Config {
 	parse("SURL_NEGATIVE_BASE_TTL", &cfg.NegativeBaseTTL)
 	parse("SURL_NEGATIVE_MAX_JITTER", &cfg.NegativeMaxJitter)
 	parse("SURL_REQ_DEDUP_TTL", &cfg.ReqDedupTTL)
-	parse("SURL_TOMBSTONE_TTL", &cfg.TombstoneTTL)
 	return cfg
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	redis "github.com/redis/go-redis/v9"
@@ -13,10 +12,9 @@ import (
 )
 
 const (
-	mappingKeyPrefix   = "surl:map:"
-	countKeyPrefix     = "surl:count:"
-	reqDedupKeyPrefix  = "surl:req_dedup:"
-	tombstoneKeyPrefix = "surl:tombstone:"
+	mappingKeyPrefix  = "surl:map:"
+	countKeyPrefix    = "surl:count:"
+	reqDedupKeyPrefix = "surl:req_dedup:"
 )
 
 type redisCache struct{}
@@ -114,51 +112,12 @@ func (c *redisCache) SetCount(ctx context.Context, shortCode string, count uint6
 	return cli.Set(ctx, countKey(shortCode), payload, 0).Err()
 }
 
-func (c *redisCache) GetTombstone(ctx context.Context, shortCode string) (deletedAtMS uint64, ok bool, err error) {
-	cli := lunaredis.GlobalRedis()
-	if cli == nil {
-		return 0, false, nil
-	}
-	val, err := cli.Get(ctx, tombstoneKey(shortCode)).Result()
-	if err != nil {
-		if isRedisNil(err) {
-			return 0, false, nil
-		}
-		return 0, false, err
-	}
-	parsed, perr := strconv.ParseUint(val, 10, 64)
-	if perr != nil {
-		return 0, false, perr
-	}
-	return parsed, true, nil
-}
-
-var deleteRuntimeScript = redis.NewScript(`
--- KEYS[1] = mapping key
--- KEYS[2] = count key
--- KEYS[3] = tombstone key
--- ARGV[1] = deleted_at_ms
--- ARGV[2] = tombstone_ttl_seconds
-redis.call("DEL", KEYS[1], KEYS[2])
-redis.call("SET", KEYS[3], ARGV[1], "EX", ARGV[2])
-return 1
-`)
-
-func (c *redisCache) DeleteRuntime(ctx context.Context, shortCode string, deletedAtMS uint64, tombstoneTTL time.Duration) error {
+func (c *redisCache) DeleteRuntime(ctx context.Context, shortCode string) error {
 	cli := lunaredis.GlobalRedis()
 	if cli == nil {
 		return nil
 	}
-	ttlSeconds := int64(tombstoneTTL.Seconds())
-	if ttlSeconds <= 0 {
-		ttlSeconds = 1
-	}
-	_, err := deleteRuntimeScript.Run(ctx, cli, []string{
-		mappingKey(shortCode),
-		countKey(shortCode),
-		tombstoneKey(shortCode),
-	}, fmt.Sprintf("%d", deletedAtMS), fmt.Sprintf("%d", ttlSeconds)).Result()
-	return err
+	return cli.Del(ctx, mappingKey(shortCode), countKey(shortCode)).Err()
 }
 
 func mappingKey(shortCode string) string {
@@ -171,10 +130,6 @@ func countKey(shortCode string) string {
 
 func reqDedupKey(reqID string) string {
 	return fmt.Sprintf("%s%s", reqDedupKeyPrefix, reqID)
-}
-
-func tombstoneKey(shortCode string) string {
-	return fmt.Sprintf("%s%s", tombstoneKeyPrefix, shortCode)
 }
 
 func isRedisNil(err error) bool {

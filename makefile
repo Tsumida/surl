@@ -18,10 +18,13 @@ pb:
 	@buf generate -v
 
 model:
-	@cd $(PROJECT_ROOT)/tools/modelgen && GOCACHE=$(PROJECT_ROOT)/tmp/.gocache GOMODCACHE=$(PROJECT_ROOT)/tmp/.gomodcache go run .
+	@GOCACHE=$(PROJECT_ROOT)/tmp/.gocache GOMODCACHE=$(PROJECT_ROOT)/tmp/.gomodcache go -C $(PROJECT_ROOT)/tools/modelgen run .
 
 ut:
 	@go test -v -count=1 ./internal/...
+
+it-cache-update:
+	@go test -v -count=1 -tags=integration ./integration/...
 
 build:
 	@mkdir -p $(IMAGE_TAR_DIR)
@@ -38,24 +41,8 @@ import: upload
 	@ssh $(SSH_FLAGS) -p $(SSH_PORT) $(REMOTE_TARGET) "$(SUDO) k3s ctr images import $(REMOTE_TAR)"
 	@echo "imported image on $(REMOTE_TARGET)"
 
-mysql-up:
-	@docker-compose -f $(LOCAL_COMPOSE) up -d mysql
-	@echo "mysql is starting from $(LOCAL_COMPOSE)"
-
-mysql-down:
-	@docker-compose -f $(LOCAL_COMPOSE) stop mysql
-	@echo "mysql stopped"
-
-redis-up:
-	@docker-compose -f $(LOCAL_COMPOSE) up -d redis
-	@echo "redis is starting from $(LOCAL_COMPOSE)"
-
-redis-down:
-	@docker-compose -f $(LOCAL_COMPOSE) stop redis
-	@echo "redis stopped"
-
 dev-up:
-	@docker-compose -f $(LOCAL_COMPOSE) up -d mysql redis jaeger surl
+	@docker-compose -f $(LOCAL_COMPOSE) up -d mysql redis jaeger kafka surl surl-count-consumer
 	@echo "dev env is up"
 
 dev-down:

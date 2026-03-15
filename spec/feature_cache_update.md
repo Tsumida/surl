@@ -42,9 +42,8 @@ Endpoint behavior changes:
 - `/create`: keep the same flow, but write-through `surl:map:{short_code}` in Redis after DB update.
 - `/enable`, `/disable`: update DB then write-through `surl:map:{short_code}` in Redis.
 - `/delete`:
-  - move old mapping into `mapping_history`.
+  - move old mapping into `mapping_deleted`.
   - delete runtime data: `mapping` row, `surl_count` row, Redis `surl:map:{short_code}` and `surl:count:{short_code}`.
-  - set a Redis tombstone to prevent late events from resurrecting count.
 
 # Redis Key Design
 
@@ -58,12 +57,6 @@ Click count cache (derived from `surl_count`, can be rebuilt by `preheat`):
 
 Request dedupe (cross-pod):
 - `surl:req_dedup:{req_id} -> 1` (SET NX with TTL, e.g. 24h)
-
-Delete tombstone:
-- `surl:tombstone:{short_code} -> deleted_at_ms` (TTL >= max Kafka/event delay, e.g. 7d)
-
-# Note on delete consistency
-Redis tombstone is a best-effort optimization. Correctness must be enforced by MySQL `mapping_history` (see "Delete Semantics") so that deletion is respected even if Redis is lost/rebuilt.
 
 # Kafka Topic
 
@@ -127,8 +120,7 @@ Kafka may deliver messages again after a consumer crash/rebalance. To avoid doub
 High-level algorithm for each Kafka message `(topic, partition, offset, payload)`:
 1. Aggregate `payload.events` to `(short_code -> inc_count, max_ts_ms)`.
 2. Filter deleted short codes (authoritative):
-   - Query `mapping_history` by `short_code IN (...)` and drop those short codes from this message.
-   - Optionally also check Redis `surl:tombstone:{short_code}` to avoid DB work for obvious deletions.
+  - Query `mapping_deleted` by `short_code IN (...)` and drop those short codes from this message.
 3. Begin MySQL transaction.
 4. `SELECT last_applied_offset FROM surl_consumer_progress WHERE (...) FOR UPDATE`.
 5. If `offset <= last_applied_offset`: replay, commit transaction and do nothing.
@@ -187,35 +179,21 @@ CREATE TABLE IF NOT EXISTS `surl_consumer_progress` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='consumer progress for idempotent apply';
 ```
 
-# Delete Semantics (mapping_history)
+# Delete Semantics (mapping_deleted)
 
 `/delete` must be atomic at DB level:
-- transactionally move the mapping row into `mapping_history`.
+- transactionally move the mapping row into `mapping_deleted`.
 - delete mapping from active table.
 - delete `surl_count` row for this short_code (clear all data).
 
 Then best-effort Redis cleanup:
 - delete `surl:map:{short_code}` and `surl:count:{short_code}`.
-- set `surl:tombstone:{short_code}` so late Kafka events can be ignored quickly (optional; correctness is still enforced by `mapping_history`).
 
 Schema note:
-- `mapping_history` must be queryable by `short_code` efficiently (consumer filter), so it needs an index on `short_code` (and optionally `deleted_at`).
+- `mapping_deleted` must be queryable by `short_code` efficiently (consumer filter), so it needs an index on `short_code` (and optionally `deleted_at`).
 
-Redis atomicity note:
-- Prefer using a small Lua script in `/delete` to delete multiple keys and set tombstone atomically (single round trip).
-- If Redis Cluster is used, all keys in the Lua script must be in the same hash slot. Use a hash tag like `surl:{short_code}:map`, `surl:{short_code}:count`, `surl:{short_code}:tombstone`.
-
-Example Lua script:
-```lua
--- KEYS[1] = mapping key
--- KEYS[2] = count key
--- KEYS[3] = tombstone key
--- ARGV[1] = deleted_at_ms
--- ARGV[2] = tombstone_ttl_seconds
-redis.call("DEL", KEYS[1], KEYS[2])
-redis.call("SET", KEYS[3], ARGV[1], "EX", ARGV[2])
-return 1
-```
+Redis cleanup note:
+- Prefer deleting `surl:map:{short_code}` and `surl:count:{short_code}` in one round trip.
 
 # Preheat Script
 
@@ -237,10 +215,24 @@ Purpose: rebuild Redis from MySQL after Redis loss, cache purge, or to fix drift
 - `consumer_redis_apply_errors_total`.
 - Kafka lag for `surl-count-event`.
 
-# Verification 
+# Verification  
 
-## Integration test
+You can use shell or python script, or golang. 
 
 We can use `tmp/create.sh` to create a new mapping, and `curl -vvv -sS http://127.0.0.1:8080/{short_code}` to get the actual URL. 
 
 We then check both MySQL and Redis to verify the click count is updated correctly, and that duplicate requests with the same `req_id` do not increase the count.
+
+## Lifecycle test
+- Create and wait for `Working`.
+- Disable and Enable, then check mapping is still correct.
+- Delete and check mapping is gone. Check `mapping_deleted` has the record. Check Redis runtime keys are removed.
+
+## Consistency test
+- Create and wait for it become `Working`.
+- Keep calling `/map` exactly 1,000 times. 
+- Wait for all events to be consumed, then check click count in MySQL and Redis are correct (equal to the number of unique `req_id`).
+
+
+## Deterministic fuzzing test
+todo

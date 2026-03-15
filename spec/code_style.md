@@ -70,3 +70,9 @@ func TestF(t *testing.T) {
 ```
 
 Prefer `assert` over if-else block. 
+
+# Change logs
+- Follow the best practices.
+- Make attemption clear and concise. 
+- Use summary and description to make the procedure reasonable and easy to understand. 
+- Keep business logic and non-business logic separate. For example, we can put all initialization, environment variable reading in a signle `Prepare()` function. 

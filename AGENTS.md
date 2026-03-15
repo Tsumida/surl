@@ -355,6 +355,7 @@ For each user question (especially non-trivial tasks), your response should incl
 * Review `./spec/README.md` for development constraints and specifications. 
 
 ## Code style of Golang
+- Make it work is more important than making it elegant. Don't over-design or over-abstract, especially for small modules or simple logic.
 - You should add explict description and expectation for each test flow. Meanwhile, test flow should be clean and easy to understand, avoiding too much initialization or complex logic in the test code itself. 
 - If necessary, you can extract helper functions to keep the test code concise and focused on the core logic being tested.
 - Prefer assert than if-else block in test code. 

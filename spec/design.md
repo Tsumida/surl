@@ -339,3 +339,5 @@ Negative caching for non-exist short_code: We use a dummy json `{"dummy_flag":tr
 - We create a mapping of `www.baidu.com`, suppose we got `surl.dev/abcdef123456`
 - `curl -i http://surl.dev/abcdef123456` should show `HTTP/1.1 302 Found` and `Location: www.baidu.com?...`
 - `curl -L http://surl.dev/abcdef123456` should fetch content from baidu.
+
+# Change logs
