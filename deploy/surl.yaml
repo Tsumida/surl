@@ -1,3 +1,30 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: surl-runtime-config
+  namespace: test
+data:
+  MYSQL_HOST: mysql.tinyinfra.dev
+  MYSQL_PORT: "3306"
+  MYSQL_USER: root
+  MYSQL_DATABASE: surl
+  REDIS_ADDR: redis.tinyinfra.dev:6379
+  KAFKA_BROKERS: kafka.tinyinfra.dev:9092
+  KAFKA_COUNT_TOPIC: surl-count-event
+  KAFKA_CONSUMER_GROUP: surl-count-consumer
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger.tinyinfra.dev:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: surl-runtime-secret
+  namespace: test
+type: Opaque
+stringData:
+  MYSQL_PASSWORD: helloworld
+  REDIS_PWD: ""
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,25 +54,186 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
           env:
+            - name: APP_NAME
+              value: "surl"
             - name: BIND_ADDR
               value: ":8080"
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: "http://jaeger-remote:4318"
-            - name: OTEL_EXPORTER_OTLP_PROTOCOL
-              value: "http/protobuf"
             - name: MYSQL_HOST
-              value: "192.168.0.120"
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_HOST
             - name: MYSQL_PORT
-              value: "3306"
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_PORT
             - name: MYSQL_USER
-              value: "root"
-            - name: MYSQL_PASSWORD
-              value: "helloworld"
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_USER
             - name: MYSQL_DATABASE
-              value: "surl"
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_DATABASE
             - name: REDIS_ADDR
-              value: "192.168.0.120:6379"
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: REDIS_ADDR
+            - name: KAFKA_BROKERS
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: KAFKA_BROKERS
+            - name: KAFKA_COUNT_TOPIC
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: KAFKA_COUNT_TOPIC
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: OTEL_EXPORTER_OTLP_ENDPOINT
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: OTEL_EXPORTER_OTLP_PROTOCOL
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: surl-runtime-secret
+                  key: MYSQL_PASSWORD
+            - name: REDIS_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: surl-runtime-secret
+                  key: REDIS_PWD
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: surl-count-consumer
+  namespace: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: surl-count-consumer
+  template:
+    metadata:
+      labels:
+        app: surl-count-consumer
+    spec:
+      containers:
+        - name: surl-count-consumer
+          image: surl:latest
+          imagePullPolicy: IfNotPresent
+          command: ["./surl-count-consumer"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          env:
+            - name: APP_NAME
+              value: "surl-count-consumer"
+            - name: SURL_COUNT_CONSUMER_BIND_ADDR
+              value: ":8080"
+            - name: MYSQL_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_HOST
+            - name: MYSQL_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_PORT
+            - name: MYSQL_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_USER
+            - name: MYSQL_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: MYSQL_DATABASE
+            - name: REDIS_ADDR
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: REDIS_ADDR
+            - name: KAFKA_BROKERS
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: KAFKA_BROKERS
+            - name: KAFKA_COUNT_TOPIC
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: KAFKA_COUNT_TOPIC
+            - name: KAFKA_CONSUMER_GROUP
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: KAFKA_CONSUMER_GROUP
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: OTEL_EXPORTER_OTLP_ENDPOINT
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              valueFrom:
+                configMapKeyRef:
+                  name: surl-runtime-config
+                  key: OTEL_EXPORTER_OTLP_PROTOCOL
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: surl-runtime-secret
+                  key: MYSQL_PASSWORD
+            - name: REDIS_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: surl-runtime-secret
+                  key: REDIS_PWD
 ---
 apiVersion: v1
 kind: Service
@@ -55,8 +243,27 @@ metadata:
   labels:
     app: surl
 spec:
+  type: LoadBalancer
+  externalIPs:
+    - 192.168.0.120
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
   selector:
     app: surl
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: surl-count-consumer
+  namespace: test
+  labels:
+    app: surl-count-consumer
+spec:
+  selector:
+    app: surl-count-consumer
   ports:
     - name: http
       port: 8080

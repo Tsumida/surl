@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/tsumida/lunaship/log"
@@ -21,14 +23,13 @@ import (
 	"go.uber.org/zap"
 )
 
-var shortCodePattern = regexp.MustCompile(`^[A-Za-z0-9]{1,12}$`)
+var shortCodePattern = regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`)
 
 const (
-	maxCreateRetry           = 6
 	defaultPositiveCacheTTL  = 5 * time.Minute
 	defaultNegativeBaseTTL   = 30 * time.Second
 	defaultNegativeMaxJitter = 5 * time.Second
-	defaultReqDedupTTL       = 24 * time.Hour
+	defaultReqDedupTTL       = 5 * time.Minute
 )
 
 type Config struct {
@@ -132,29 +133,22 @@ func (s *Service) Create(ctx context.Context, longURL string, expireAt uint64) (
 		return nil, bizerr.NewBadRequest("expire_at must be greater than now")
 	}
 
-	var created *domain.Mapping
-	for i := 0; i < maxCreateRetry; i++ {
-		candidate := &domain.Mapping{
-			ShortCode:  s.nextShortCode(),
-			Status:     domain.StatusWorking,
-			LongURL:    longURL,
-			ExpireAt:   expireAt,
-			ClickCount: 0,
-			CreatedAt:  now,
-			UpdatedAt:  now,
-			Version:    1,
-		}
-		result, err := s.repo.Create(ctx, candidate)
-		if err == nil {
-			created = result
-			break
-		}
-		if err != store.ErrConflict {
-			return nil, err
-		}
+	candidate := &domain.Mapping{
+		ShortCode:  s.nextShortCode(longURL),
+		Status:     domain.StatusWorking,
+		LongURL:    longURL,
+		ExpireAt:   expireAt,
+		ClickCount: 0,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+		Version:    1,
 	}
-	if created == nil {
-		return nil, bizerr.NewConflict("failed to generate unique short_code")
+	created, err := s.repo.Create(ctx, candidate)
+	if err != nil {
+		if err == store.ErrConflict {
+			return nil, bizerr.NewConflict("short_code already exists")
+		}
+		return nil, err
 	}
 
 	_ = s.cache.SetMapping(ctx, created.ShortCode, created, s.cfg.PositiveCacheTTL)
@@ -355,7 +349,9 @@ func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, re
 	if reqID == "" {
 		return
 	}
-	marked, err := s.deduper.Mark(ctx, reqID, s.cfg.ReqDedupTTL)
+
+	jitterSeconds := 1 + s.seq.Add(1)%30
+	marked, err := s.deduper.Mark(ctx, reqID, s.cfg.ReqDedupTTL+time.Duration(jitterSeconds)*time.Second)
 	if err != nil {
 		log.GlobalLog().Warn("failed to mark req_id dedupe; skip click event", zap.String("req_id", reqID), zap.String("short_code", shortCode), zap.Error(err))
 		return
@@ -370,30 +366,9 @@ func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, re
 	}
 }
 
-func (s *Service) nextShortCode() string {
-	alphabet := "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-	value := uint64(s.clock.Now().UnixNano()) + s.seq.Add(1)
-	if value == 0 {
-		value = s.seq.Add(1)
-	}
-	buf := make([]byte, 0, 12)
-	for value > 0 {
-		buf = append(buf, alphabet[value%62])
-		value /= 62
-	}
-	if len(buf) == 0 {
-		buf = append(buf, '0')
-	}
-	for len(buf) < 8 {
-		buf = append(buf, alphabet[s.seq.Add(1)%62])
-	}
-	if len(buf) > 12 {
-		buf = buf[:12]
-	}
-	for i, j := 0, len(buf)-1; i < j; i, j = i+1, j-1 {
-		buf[i], buf[j] = buf[j], buf[i]
-	}
-	return string(buf)
+func (s *Service) nextShortCode(longURL string) string {
+	value := xxhash.Sum64String(longURL)
+	return fmt.Sprintf("%X", value)
 }
 
 func (s *Service) negativeTTL() time.Duration {

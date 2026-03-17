@@ -352,7 +352,7 @@ For each user question (especially non-trivial tasks), your response should incl
   * Correctness and robustness;
   * Maintainability and evolution strategies.
 * When important information is missing and clarification is not necessary, try to reduce unnecessary back-and-forth and question-style dialogue, directly provide conclusions and implementation suggestions after high-quality thinking.
-* Review `./spec/README.md` for development constraints and specifications. 
+* Review `./README.md` for development constraints and specifications. 
 
 ## Code style of Golang
 - Make it work is more important than making it elegant. Don't over-design or over-abstract, especially for small modules or simple logic.

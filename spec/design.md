@@ -38,7 +38,7 @@ Endpoint surface:
 | Field | Description |
 | ----------- | ----------------------------- - |
 | id | Primary key (auto incremen) |
-| short_code | Short link ID in base62, unique key, with at most 12 characters. Unique key |
+| short_code | Short link ID with at most 12 characters. Unique key |
 | status | "Draft", "Working", "Disabled", "Deleted" |
 | long_url | Original URL, with up-to 1024 characters |
 | expire_at | Expiration time, ms, UTC timestamp. 0 means No expiration |

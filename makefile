@@ -56,10 +56,9 @@ else
 	@echo "IMPORT=0: skipping image import"
 endif
 	@$(KUBECTL) apply -f $(PROJECT_ROOT)/deploy/namespace.yaml
-	@$(KUBECTL) -n $(NAMESPACE) apply -f $(PROJECT_ROOT)/deploy/jaeger-traefik.yaml
 	@$(KUBECTL) -n $(NAMESPACE) apply -f $(PROJECT_ROOT)/deploy/surl.yaml
 
-deploy-test-with-monitor: deploy-test
+deploy: deploy-test
 	@if $(KUBECTL) get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1; then \
 		$(KUBECTL) -n $(NAMESPACE) apply -f $(PROJECT_ROOT)/deploy/surl-servicemonitor.yaml; \
 	else \

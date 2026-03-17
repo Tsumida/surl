@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -197,9 +198,9 @@ func cloneEntry(in *cache.Entry) *cache.Entry {
 }
 
 func TestServiceCreateGetMapFlow(t *testing.T) {
-	// Description: create + get + map basic flow should work, and /map should be read-only for click_count.
+	// Description: create + get + map basic flow should work, and created short_code should be deterministic from long_url.
 	// Procedure: create a mapping, fetch it by id, then call /map once.
-	// Expectation: mapping long_url is returned, and click_count remains 0 (async counting).
+	// Expectation: mapping long_url is returned, generated short_code matches uppercase hex hash, and click_count remains 0 (async counting).
 	ready.Set(true)
 	repo := newFakeRepo()
 	fcache := newFakeCache()
@@ -212,6 +213,8 @@ func TestServiceCreateGetMapFlow(t *testing.T) {
 	assert.Equal(t, domain.StatusWorking, created.Status)
 	assert.NotZero(t, created.ID)
 	assert.NotEmpty(t, created.ShortCode)
+	assert.Equal(t, svc.nextShortCode("www.baidu.com?k=v"), created.ShortCode)
+	assert.Regexp(t, regexp.MustCompile(`^[0-9A-F]{1,16}$`), created.ShortCode)
 
 	got, err := svc.Get(context.Background(), created.ID)
 	require.NoError(t, err)
@@ -222,6 +225,41 @@ func TestServiceCreateGetMapFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "www.baidu.com?k=v", mapped.LongURL)
 	assert.Equal(t, uint64(0), mapped.ClickCount)
+}
+
+func TestServiceCreateRejectsDuplicateLongURL(t *testing.T) {
+	// Description: duplicate long_url should map to the same short_code and be rejected on create.
+	// Procedure: create one mapping, then create the same long_url again.
+	// Expectation: the second create returns conflict because deterministic uppercase hex short_code already exists.
+	ready.Set(true)
+	repo := newFakeRepo()
+	fcache := newFakeCache()
+	svc := NewService(repo, fcache)
+	svc.SetClock(newFixedClock(1700000000000))
+
+	created, err := svc.Create(context.Background(), "www.baidu.com", 0)
+	require.NoError(t, err)
+	assert.Equal(t, svc.nextShortCode("www.baidu.com"), created.ShortCode)
+
+	_, err = svc.Create(context.Background(), "www.baidu.com", 0)
+	require.Error(t, err)
+	assert.Equal(t, bizerr.CodeConflict, bizCode(t, err))
+}
+
+func TestNextShortCodeDeterministicHex(t *testing.T) {
+	// Description: nextShortCode should return deterministic uppercase hex for the same long_url.
+	// Procedure: call nextShortCode repeatedly with same/different input.
+	// Expectation: same input gets same output; output matches uppercase hex format.
+	ready.Set(true)
+	svc := NewService(newFakeRepo(), newFakeCache())
+
+	code1 := svc.nextShortCode("https://example.com/a")
+	code2 := svc.nextShortCode("https://example.com/a")
+	code3 := svc.nextShortCode("https://example.com/b")
+
+	assert.Equal(t, code1, code2)
+	assert.NotEqual(t, code1, code3)
+	assert.Regexp(t, regexp.MustCompile(`^[0-9A-F]{1,16}$`), code1)
 }
 
 func TestServiceDisableEnableAndMapContract(t *testing.T) {

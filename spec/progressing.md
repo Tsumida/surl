@@ -1,15 +1,5 @@
 # Summary
 
-## 2026-03-14
-
-PRD: `spec/feature_cache_update.md`.
-
-We completed the first end-to-end implementation slice for async click counting integration tests, including runtime wiring, consumer cleanup, and executable verification tests.
-
-1. Updated `docker-compose.yml` to include kafka service. 
-2. Consumer refactor done (clearer flow, same behavior).
-3. Integration test suite implemented.
-
 ## In progress
 - [] No negative caching leads to Redis error (in trace). We need to add `{"dummy_flag": true}` with 5mintue TTL to prevent this.
 - [] Request deduplication with too long TTL. 
@@ -23,3 +13,19 @@ Add deterministic fuzzing case from spec.
 
 - [x] Run full live integration verification in your environment. Start stack and run integration tests to confirm real data path through Kafka, MySQL, Redis.
 - [x] Restored `tools/modelgen` as an isolated Go module so generator-only GORM dependencies do not conflict with runtime GORM upgrades in the root module.
+- [x] Added `tmp/cache_update_k3s_test.go` for live k3s verification of bulk mapping creation and random redirect `Location` header checks.
+
+# Change logs
+PRD: `spec/feature_cache_update.md`.
+
+We completed the first end-to-end implementation slice for async click counting integration tests, including runtime wiring, consumer cleanup, and executable verification tests.
+
+1. Updated `docker-compose.yml` to include kafka service. 
+2. Consumer refactor done (clearer flow, same behavior).
+3. Integration test suite implemented.
+
+Refactored short-code generation to deterministic hash-based output from `long_url`.
+
+1. Replaced time/sequence-based short code generation with `xxhash(long_url)` encoded as base62.
+2. Changed create semantics so duplicate `long_url` now deterministically hits the same `short_code` and is rejected as conflict.
+3. Added service tests for deterministic short-code generation and duplicate create rejection.
