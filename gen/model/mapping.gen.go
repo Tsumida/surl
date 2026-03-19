@@ -9,7 +9,7 @@ const TableNameMapping = "mapping"
 // Mapping active url mapping
 type Mapping struct {
 	ID        uint64 `gorm:"column:id;type:bigint unsigned;primaryKey;autoIncrement:true;comment:auto increment id" json:"id"`                     // auto increment id
-	ShortCode string `gorm:"column:short_code;type:varchar(12);not null;comment:base62 short code" json:"short_code"`                              // base62 short code
+	ShortCode string `gorm:"column:short_code;type:varchar(64);not null;comment:base62 short code" json:"short_code"`                              // base62 short code
 	Status    uint32 `gorm:"column:status;type:tinyint unsigned;not null;comment:0:Draft 1:Working 2:Disabled" json:"status"`                      // 0:Draft 1:Working 2:Disabled
 	LongURL   string `gorm:"column:long_url;type:varchar(1024);not null;comment:origin url without scheme normalization" json:"long_url"`          // origin url without scheme normalization
 	ExpireAt  uint64 `gorm:"column:expire_at;type:bigint unsigned;not null;comment:expire time in ms, 0 means never expire" json:"expire_at"`      // expire time in ms, 0 means never expire

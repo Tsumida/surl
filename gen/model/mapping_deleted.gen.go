@@ -10,7 +10,7 @@ const TableNameMappingDeleted = "mapping_deleted"
 type MappingDeleted struct {
 	ID        uint64 `gorm:"column:id;type:bigint unsigned;primaryKey;autoIncrement:true;comment:archive record id" json:"id"`          // archive record id
 	OriginID  uint64 `gorm:"column:origin_id;type:bigint unsigned;not null;comment:origin row id in mapping table" json:"origin_id"`    // origin row id in mapping table
-	ShortCode string `gorm:"column:short_code;type:varchar(12);not null;comment:base62 short code" json:"short_code"`                   // base62 short code
+	ShortCode string `gorm:"column:short_code;type:varchar(64);not null;comment:base62 short code" json:"short_code"`                   // base62 short code
 	Status    uint32 `gorm:"column:status;type:tinyint unsigned;not null;comment:0:Draft 1:Working 2:Disabled 3:Deleted" json:"status"` // 0:Draft 1:Working 2:Disabled 3:Deleted
 	LongURL   string `gorm:"column:long_url;type:varchar(1024);not null;comment:origin url" json:"long_url"`                            // origin url
 	ExpireAt  uint64 `gorm:"column:expire_at;type:bigint unsigned;not null;comment:expire time in ms" json:"expire_at"`                 // expire time in ms

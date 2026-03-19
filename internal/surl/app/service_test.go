@@ -16,6 +16,7 @@ import (
 	"github.com/tsumida/surl/internal/surl/cache"
 	"github.com/tsumida/surl/internal/surl/domain"
 	"github.com/tsumida/surl/internal/surl/ready"
+	"github.com/tsumida/surl/internal/surl/shortcode"
 	"github.com/tsumida/surl/internal/surl/store"
 )
 
@@ -195,6 +196,10 @@ func cloneEntry(in *cache.Entry) *cache.Entry {
 		ExpireAt:  in.ExpireAt,
 		UpdatedAt: in.UpdatedAt,
 	}
+}
+
+func TestRegexShortCode(t *testing.T) {
+	assert.True(t, shortcode.IsValidPattern("1005C93D07A2460B"))
 }
 
 func TestServiceCreateGetMapFlow(t *testing.T) {

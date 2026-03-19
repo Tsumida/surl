@@ -9,7 +9,7 @@ const TableNameSurlCount = "surl_count"
 // SurlCount click count per short code
 type SurlCount struct {
 	ID         uint64 `gorm:"column:id;type:bigint unsigned;primaryKey;autoIncrement:true;comment:auto increment id" json:"id"`       // auto increment id
-	ShortCode  string `gorm:"column:short_code;type:varchar(12);not null;comment:base62 short code" json:"short_code"`                // base62 short code
+	ShortCode  string `gorm:"column:short_code;type:varchar(64);not null;comment:base62 short code" json:"short_code"`                // base62 short code
 	ClickCount uint64 `gorm:"column:click_count;type:bigint unsigned;not null;comment:total click count" json:"click_count"`          // total click count
 	Version    uint64 `gorm:"column:version;type:bigint unsigned;not null;comment:version for optimistic concurrency" json:"version"` // version for optimistic concurrency
 	CreatedAt  uint64 `gorm:"column:created_at;type:bigint unsigned;not null;comment:creation time in ms" json:"created_at"`          // creation time in ms

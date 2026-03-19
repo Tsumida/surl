@@ -1,3 +1,6 @@
+# Progress
+- Done
+
 # Background
 
 Currently, `/map` updates MySQL click count and then writes the full mapping back to Redis. This is simple but has disadvantages:

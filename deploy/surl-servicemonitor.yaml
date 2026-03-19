@@ -14,6 +14,26 @@ spec:
     matchLabels:
       app: surl
   endpoints:
-    - port: http
-      path: /health
+    - port: metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: surl-count-consumer
+  namespace: test
+  labels:
+    release: kube-prometheus-stack
+    app: surl-count-consumer
+spec:
+  namespaceSelector:
+    matchNames:
+      - test
+  selector:
+    matchLabels:
+      app: surl-count-consumer
+  endpoints:
+    - port: metrics
+      path: /metrics
       interval: 30s

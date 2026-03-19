@@ -4,14 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/cespare/xxhash/v2"
-	"golang.org/x/sync/singleflight"
-
 	"github.com/tsumida/lunaship/log"
 	"github.com/tsumida/surl/internal/surl/bizerr"
 	"github.com/tsumida/surl/internal/surl/cache"
@@ -19,14 +16,14 @@ import (
 	"github.com/tsumida/surl/internal/surl/domain"
 	"github.com/tsumida/surl/internal/surl/metrics"
 	"github.com/tsumida/surl/internal/surl/ready"
+	"github.com/tsumida/surl/internal/surl/shortcode"
 	"github.com/tsumida/surl/internal/surl/store"
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 )
 
-var shortCodePattern = regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`)
-
 const (
-	defaultPositiveCacheTTL  = 5 * time.Minute
+	defaultPositiveCacheTTL  = 30 * time.Minute
 	defaultNegativeBaseTTL   = 30 * time.Second
 	defaultNegativeMaxJitter = 5 * time.Second
 	defaultReqDedupTTL       = 5 * time.Minute
@@ -286,7 +283,7 @@ func (s *Service) Map(ctx context.Context, shortCode string, reqID string) (*dom
 	if !ready.Get() {
 		return nil, bizerr.NewNotReady("service not ready")
 	}
-	if !shortCodePattern.MatchString(shortCode) {
+	if !shortcode.IsValidPattern(shortCode) {
 		return nil, bizerr.NewBadRequest("malformed short_code")
 	}
 

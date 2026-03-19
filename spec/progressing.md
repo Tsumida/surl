@@ -1,10 +1,12 @@
 # Summary
 
 ## In progress
-- [] No negative caching leads to Redis error (in trace). We need to add `{"dummy_flag": true}` with 5mintue TTL to prevent this.
-- [] Request deduplication with too long TTL. 
+- [] `/Create` endpoint performance improvement, see `spec/feature_perf_improve.md` for details.
+- [x] Added a buffered Kafka count producer that flushes every `500` events or `1s` to reduce `kafka producer queue full` during stress load.
 
 ## TODO
+- [] No negative caching leads to Redis error (in trace). We need to add `{"dummy_flag": true}` with 5mintue TTL to prevent this.
+- [] Request deduplication with too long TTL. 
 - [] New test scenario: restart consumer during in-flight load and verify no double count after recovery.
 Add deterministic fuzzing case from spec.
 - [] The deterministic fuzzing section is still marked todo in the spec and not implemented yet.
@@ -14,6 +16,7 @@ Add deterministic fuzzing case from spec.
 - [x] Run full live integration verification in your environment. Start stack and run integration tests to confirm real data path through Kafka, MySQL, Redis.
 - [x] Restored `tools/modelgen` as an isolated Go module so generator-only GORM dependencies do not conflict with runtime GORM upgrades in the root module.
 - [x] Added `tmp/cache_update_k3s_test.go` for live k3s verification of bulk mapping creation and random redirect `Location` header checks.
+- [x] Split live tmp coverage into a dedicated bulk-create test and `TestConcurrentMap`, which loads 100k deterministic mappings into memory and validates concurrent `/map` redirect throughput against expected `Location` headers.
 
 # Change logs
 PRD: `spec/feature_cache_update.md`.

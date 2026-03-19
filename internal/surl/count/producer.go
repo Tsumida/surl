@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/IBM/sarama"
 	"github.com/tsumida/lunaship/log"
@@ -21,9 +23,22 @@ type NoopProducer struct{}
 func (NoopProducer) Enqueue(context.Context, Event) error { return nil }
 func (NoopProducer) Close() error                         { return nil }
 
+const (
+	defaultBatchSize          = 500
+	defaultBatchFlushInterval = time.Second
+	defaultBatchQueueSize     = defaultBatchSize * 10
+)
+
 type KafkaProducer struct {
-	topic string
-	p     sarama.AsyncProducer
+	topic         string
+	p             sarama.AsyncProducer
+	enqueueCh     chan Event
+	batchLoopDone chan struct{}
+	closeOnce     sync.Once
+	mu            sync.RWMutex
+	closed        bool
+	batchSize     int
+	flushInterval time.Duration
 }
 
 func NewKafkaProducer(brokers string, cfg *sarama.Config, topic string) (*KafkaProducer, error) {
@@ -45,13 +60,25 @@ func NewKafkaProducer(brokers string, cfg *sarama.Config, topic string) (*KafkaP
 	if err != nil {
 		return nil, err
 	}
-	kp := &KafkaProducer{topic: topic, p: p}
+	kp := &KafkaProducer{
+		topic:         topic,
+		p:             p,
+		enqueueCh:     make(chan Event, defaultBatchQueueSize),
+		batchLoopDone: make(chan struct{}),
+		batchSize:     defaultBatchSize,
+		flushInterval: defaultBatchFlushInterval,
+	}
 	kp.startDrainLoops()
+	kp.startBatchLoop()
 	return kp, nil
 }
 
 func (p *KafkaProducer) startDrainLoops() {
-	l := log.GlobalLog().With(zap.String("topic", p.topic))
+	logger := log.GlobalLog()
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	l := logger.With(zap.String("topic", p.topic))
 	go func() {
 		for msg := range p.p.Successes() {
 			_ = msg
@@ -67,27 +94,103 @@ func (p *KafkaProducer) startDrainLoops() {
 	}()
 }
 
-func (p *KafkaProducer) Enqueue(ctx context.Context, ev Event) error {
-	if p == nil || p.p == nil {
-		return errors.New("nil producer")
+func (p *KafkaProducer) startBatchLoop() {
+	logger := log.GlobalLog()
+	if logger == nil {
+		logger = zap.NewNop()
 	}
-	payload, err := json.Marshal(&Batch{Events: []Event{ev}})
+	l := logger.With(zap.String("topic", p.topic))
+	go func() {
+		defer close(p.batchLoopDone)
+
+		ticker := time.NewTicker(p.flushInterval)
+		defer ticker.Stop()
+
+		batch := make([]Event, 0, p.batchSize)
+		flush := func() {
+			if len(batch) == 0 {
+				return
+			}
+			if err := p.flushBatch(batch); err != nil {
+				l.Warn("failed to flush kafka producer batch", zap.Error(err), zap.Int("events", len(batch)))
+			}
+			batch = batch[:0]
+		}
+
+		for {
+			select {
+			case ev, ok := <-p.enqueueCh:
+				if !ok {
+					l.Warn("kafka producer batch loop stopping")
+					flush()
+					return
+				}
+				batch = append(batch, ev)
+				if len(batch) >= p.batchSize {
+					flush()
+				}
+			case <-ticker.C:
+				flush()
+			}
+		}
+	}()
+}
+
+func (p *KafkaProducer) flushBatch(events []Event) error {
+	payload, err := json.Marshal(&Batch{Events: events})
 	if err != nil {
 		return err
 	}
 
 	msg := &sarama.ProducerMessage{
 		Topic: p.topic,
-		Key:   sarama.StringEncoder(ev.ShortCode),
+		Key:   p.batchKey(events),
 		Value: sarama.ByteEncoder(payload),
 	}
+	p.p.Input() <- msg
+	return nil
+}
+
+func (p *KafkaProducer) batchKey(events []Event) sarama.Encoder {
+	if len(events) == 0 {
+		return nil
+	}
+
+	shortCode := strings.TrimSpace(events[0].ShortCode)
+	if shortCode == "" {
+		return nil
+	}
+	for _, ev := range events[1:] {
+		if strings.TrimSpace(ev.ShortCode) != shortCode {
+			return nil
+		}
+	}
+	return sarama.StringEncoder(shortCode)
+}
+
+func (p *KafkaProducer) Enqueue(ctx context.Context, ev Event) error {
+	if p == nil || p.p == nil {
+		return errors.New("nil producer")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.RLock()
+	if p.closed {
+		p.mu.RUnlock()
+		return errors.New("producer closed")
+	}
+
 	select {
-	case p.p.Input() <- msg:
+	case p.enqueueCh <- ev:
+		p.mu.RUnlock()
 		return nil
 	default:
-		// Keep /map reliable: drop when producer queue is congested (bounded loss).
+		p.mu.RUnlock()
+		// Keep /map reliable: drop when the local batch queue is congested (bounded loss).
 		return errors.New("kafka producer queue full")
 	case <-ctx.Done():
+		p.mu.RUnlock()
 		return ctx.Err()
 	}
 }
@@ -96,5 +199,15 @@ func (p *KafkaProducer) Close() error {
 	if p == nil || p.p == nil {
 		return nil
 	}
-	return p.p.Close()
+
+	var err error
+	p.closeOnce.Do(func() {
+		p.mu.Lock()
+		p.closed = true
+		close(p.enqueueCh)
+		p.mu.Unlock()
+		<-p.batchLoopDone
+		err = p.p.Close()
+	})
+	return err
 }

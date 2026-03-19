@@ -4,7 +4,7 @@ USE surl;
 
 CREATE TABLE IF NOT EXISTS `mapping` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'auto increment id',
-  `short_code` varchar(12) NOT NULL DEFAULT '' COMMENT 'base62 short code',
+  `short_code` varchar(64) NOT NULL DEFAULT '' COMMENT 'base62 short code',
   `status` tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0:Draft 1:Working 2:Disabled',
   `long_url` varchar(1024) NOT NULL DEFAULT '' COMMENT 'origin url without scheme normalization',
   `expire_at` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'expire time in ms, 0 means never expire',
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS `mapping` (
 CREATE TABLE IF NOT EXISTS `mapping_deleted` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'archive record id',
   `origin_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'origin row id in mapping table',
-  `short_code` varchar(12) NOT NULL DEFAULT '' COMMENT 'base62 short code',
+  `short_code` varchar(64) NOT NULL DEFAULT '' COMMENT 'base62 short code',
   `status` tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0:Draft 1:Working 2:Disabled 3:Deleted',
   `long_url` varchar(1024) NOT NULL DEFAULT '' COMMENT 'origin url',
   `expire_at` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'expire time in ms',
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS `mapping_deleted` (
 
 CREATE TABLE IF NOT EXISTS `surl_count` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'auto increment id',
-  `short_code` varchar(12) NOT NULL DEFAULT '' COMMENT 'base62 short code',
+  `short_code` varchar(64) NOT NULL DEFAULT '' COMMENT 'base62 short code',
   `click_count` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'total click count',
   `version` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'version for optimistic concurrency',
   `created_at` bigint unsigned NOT NULL DEFAULT 0 COMMENT 'creation time in ms',
