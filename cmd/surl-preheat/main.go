@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/tsumida/lunaship/infra"
 	"github.com/tsumida/lunaship/log"
+	lunamysql "github.com/tsumida/lunaship/mysql"
 	lunaredis "github.com/tsumida/lunaship/redis"
 	"github.com/tsumida/surl/internal/surl/cache"
 	"github.com/tsumida/surl/internal/surl/domain"
@@ -54,10 +54,10 @@ func main() {
 }
 
 func run() error {
-	mysqlConf := infra.LoadMySQLConfFromEnv(false)
+	mysqlConf := lunamysql.LoadMySQLConfFromEnv(false)
 	redisConf := lunaredis.LoadRedisConfigFromEnv()
 
-	if err := infra.InitMySQL(mysqlConf, gorm.Config{Logger: infra.NewMySQLGormLogger(mysqlConf)}, func(db *gorm.DB) error {
+	if err := lunamysql.InitMySQL(mysqlConf, gorm.Config{Logger: lunamysql.NewMySQLGormLogger(mysqlConf)}, func(db *gorm.DB) error {
 		if db == nil {
 			return fmt.Errorf("nil mysql db")
 		}
@@ -69,7 +69,7 @@ func run() error {
 		return fmt.Errorf("init redis: %w", err)
 	}
 
-	db := infra.GlobalMySQL()
+	db := lunamysql.GlobalMySQL()
 	if db == nil {
 		return fmt.Errorf("mysql not initialized")
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/tsumida/lunaship/infra"
 	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
+	lunamysql "github.com/tsumida/lunaship/mysql"
 	lunaredis "github.com/tsumida/lunaship/redis"
 	"github.com/tsumida/lunaship/service"
 	"github.com/tsumida/lunaship/utils"
@@ -121,9 +122,9 @@ func run() error {
 			return nil
 		},
 		func() error {
-			return infra.InitMySQL(
+			return lunamysql.InitMySQL(
 				mysqlConf,
-				gorm.Config{Logger: infra.NewMySQLGormLogger(mysqlConf)},
+				gorm.Config{Logger: lunamysql.NewMySQLGormLogger(mysqlConf)},
 				func(db *gorm.DB) error {
 					if db == nil {
 						return fmt.Errorf("nil mysql db")
@@ -146,7 +147,7 @@ func startConsumer(ctx context.Context, runtime *appRuntime) error {
 		zap.String("consumer_group", runtime.cfg.consumerGroup),
 		zap.String("topic", runtime.cfg.topic),
 	)
-	cfg := lunakafka.DefaultConfig()
+	cfg := sarama.NewConfig()
 	cfg.Version = sarama.V4_1_0_0
 
 	kc := &lunakafka.KafkaConsumer{
@@ -184,7 +185,7 @@ func prepareConfig() (appConfig, mysql.Config, *redis.UniversalOptions, error) {
 	consumerGroup := utils.StrOrDefault(os.Getenv("KAFKA_CONSUMER_GROUP"), "surl-count-consumer")
 	topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
 
-	mysqlConf := infra.LoadMySQLConfFromEnv(false)
+	mysqlConf := lunamysql.LoadMySQLConfFromEnv(false)
 	redisConf := lunaredis.LoadRedisConfigFromEnv()
 
 	return appConfig{
@@ -196,7 +197,7 @@ func prepareConfig() (appConfig, mysql.Config, *redis.UniversalOptions, error) {
 }
 
 func prepareRuntime(cfg appConfig) (*appRuntime, error) {
-	db := infra.GlobalMySQL()
+	db := lunamysql.GlobalMySQL()
 	if db == nil {
 		return nil, fmt.Errorf("mysql not initialized")
 	}

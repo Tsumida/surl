@@ -13,6 +13,7 @@ Add deterministic fuzzing case from spec.
 
 ## Done
 
+- [x] Tightened HTTP redirect routing so invalid probe-like paths such as `/service` no longer fall through to internal `/Map` and produce `invalid short code`.
 - [x] Run full live integration verification in your environment. Start stack and run integration tests to confirm real data path through Kafka, MySQL, Redis.
 - [x] Restored `tools/modelgen` as an isolated Go module so generator-only GORM dependencies do not conflict with runtime GORM upgrades in the root module.
 - [x] Added `tmp/cache_update_k3s_test.go` for live k3s verification of bulk mapping creation and random redirect `Location` header checks.

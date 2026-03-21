@@ -9,7 +9,7 @@ require (
 	github.com/prometheus/client_golang v1.15.1
 	github.com/redis/go-redis/v9 v9.0.2
 	github.com/stretchr/testify v1.11.1
-	github.com/tsumida/lunaship v0.0.0-20260308235334-d26a229bf17b
+	github.com/tsumida/lunaship v0.0.0-20260321092108-e6135268dedc
 	go.uber.org/zap v1.24.0
 	golang.org/x/sync v0.19.0
 	google.golang.org/protobuf v1.36.11

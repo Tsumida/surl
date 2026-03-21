@@ -90,17 +90,17 @@ func TestRootHandlerRPCDelegation(t *testing.T) {
 
 func TestRootHandlerRedirect(t *testing.T) {
 	// Description: GET /{short_code} triggers redirect to long_url from Map RPC.
-	// Procedure: stub Map RPC to return a long_url, then call GET /abc123.
+	// Procedure: stub Map RPC to return a long_url, then call GET /1005C93D07A2460B.
 	// Expectation: response is 302 with Location header set.
 	successClient := &fakeSurlClient{mapFn: func(_ context.Context, req *connect.Request[surlv1.MapReq]) (*connect.Response[surlv1.MapRsp], error) {
-		assert.Equal(t, "abc123", req.Msg.GetShortCode())
+		assert.Equal(t, "1005C93D07A2460B", req.Msg.GetShortCode())
 		assert.NotEmpty(t, req.Msg.GetReqId())
 		return connect.NewResponse(&surlv1.MapRsp{LongUrl: "https://www.baidu.com"}), nil
 	}}
 	h := NewRootHandler("/surl.v1.SurlService/", http.NotFoundHandler(), successClient)
 	ready.Set(true)
 
-	req := httptest.NewRequest(http.MethodGet, "/abc123", nil)
+	req := httptest.NewRequest(http.MethodGet, "/1005C93D07A2460B", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusFound, w.Code)
@@ -128,8 +128,28 @@ func TestRootHandlerRedirectErrors(t *testing.T) {
 	h = NewRootHandler("/surl.v1.SurlService/", http.NotFoundHandler(), notReadyClient)
 	ready.Set(true)
 
-	req = httptest.NewRequest(http.MethodGet, "/abc123", nil)
+	req = httptest.NewRequest(http.MethodGet, "/1005C93D07A2460B", nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
+func TestRootHandlerDoesNotRedirectInvalidProbePath(t *testing.T) {
+	// Description: probe-like paths that are not valid short codes must not enter Map.
+	// Procedure: install a client that records Map calls, then call GET /service.
+	// Expectation: handler returns 404 directly and Map is never invoked.
+	mapCalled := false
+	client := &fakeSurlClient{mapFn: func(context.Context, *connect.Request[surlv1.MapReq]) (*connect.Response[surlv1.MapRsp], error) {
+		mapCalled = true
+		return nil, errors.New("unexpected map call")
+	}}
+	h := NewRootHandler("/surl.v1.SurlService/", http.NotFoundHandler(), client)
+	ready.Set(true)
+
+	req := httptest.NewRequest(http.MethodGet, "/service", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.False(t, mapCalled)
 }

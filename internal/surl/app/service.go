@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cespare/xxhash/v2"
+	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
 	"github.com/tsumida/surl/internal/surl/bizerr"
 	"github.com/tsumida/surl/internal/surl/cache"
@@ -77,7 +78,7 @@ type Service struct {
 	cache    cache.Cache
 	deduper  cache.ReqDeduper
 	cleaner  cache.RuntimeCleaner
-	producer count.Producer
+	producer lunakafka.Producer
 	cfg      Config
 	clock    Clock
 	sf       singleflight.Group
@@ -114,7 +115,7 @@ func (s *Service) SetRuntimeCleaner(cleaner cache.RuntimeCleaner) {
 	s.cleaner = cleaner
 }
 
-func (s *Service) SetClickProducer(p count.Producer) {
+func (s *Service) SetClickProducer(p lunakafka.Producer) {
 	s.producer = p
 }
 
@@ -358,7 +359,8 @@ func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, re
 		return
 	}
 	now := uint64(s.clock.Now().UnixMilli())
-	if err := s.producer.Enqueue(ctx, count.Event{ReqID: reqID, ShortCode: shortCode, TSMS: now}); err != nil {
+	_, _, err = s.producer.Publish(ctx, count.NewClickEventMessage(reqID, shortCode, now))
+	if err != nil {
 		log.GlobalLog().Error("failed to enqueue click event; skip", zap.String("req_id", reqID), zap.String("short_code", shortCode), zap.Error(err))
 	}
 }

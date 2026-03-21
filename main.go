@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/IBM/sarama"
 	"github.com/tsumida/lunaship/infra"
 	"github.com/tsumida/lunaship/interceptor"
-	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
+	lunamysql "github.com/tsumida/lunaship/mysql"
 	lunaredis "github.com/tsumida/lunaship/redis"
 	"github.com/tsumida/lunaship/service"
 	"github.com/tsumida/lunaship/utils"
@@ -36,7 +37,7 @@ func main() {
 	}
 
 	bindAddr := utils.StrOrDefault(os.Getenv("BIND_ADDR"), ":8080")
-	mysqlConf := infra.LoadMySQLConfFromEnv(false)
+	mysqlConf := lunamysql.LoadMySQLConfFromEnv(false)
 	redisConf := lunaredis.LoadRedisConfigFromEnv()
 
 	ready.Set(false)
@@ -44,7 +45,7 @@ func main() {
 	var appService *app.Service
 	var rootHandler http.Handler
 	bootstrap := func() error {
-		db := infra.GlobalMySQL()
+		db := lunamysql.GlobalMySQL()
 		if db == nil {
 			return fmt.Errorf("mysql not initialized")
 		}
@@ -59,7 +60,8 @@ func main() {
 		kafkaBrokers := strings.TrimSpace(os.Getenv("KAFKA_BROKERS"))
 		if kafkaBrokers != "" {
 			topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
-			producer, err := count.NewKafkaProducer(kafkaBrokers, lunakafka.DefaultConfig(), topic)
+			kafkaCfg := sarama.NewConfig()
+			producer, err := count.NewKafkaProducer(kafkaBrokers, kafkaCfg, topic)
 			if err != nil {
 				log.GlobalLog().Warn("failed to init kafka producer; /map will be lossy", zap.Error(err))
 			} else {
@@ -106,9 +108,9 @@ func main() {
 			return nil
 		},
 		func() error {
-			return infra.InitMySQL(
+			return lunamysql.InitMySQL(
 				mysqlConf,
-				gorm.Config{Logger: infra.NewMySQLGormLogger(mysqlConf)},
+				gorm.Config{Logger: lunamysql.NewMySQLGormLogger(mysqlConf)},
 				func(db *gorm.DB) error {
 					if db == nil {
 						return fmt.Errorf("nil mysql db")

@@ -12,6 +12,7 @@ import (
 	"github.com/tsumida/surl/gen/surlv1/surlv1connect"
 	"github.com/tsumida/surl/internal/surl/bizerr"
 	"github.com/tsumida/surl/internal/surl/ready"
+	"github.com/tsumida/surl/internal/surl/shortcode"
 )
 
 type RootHandler struct {
@@ -89,10 +90,14 @@ func isShortCodePath(path string) bool {
 	if !strings.HasPrefix(path, "/") {
 		return false
 	}
-	if path == "/" || path == "/health" {
+	shortCode := strings.TrimPrefix(path, "/")
+	if shortCode == "" || shortCode == "health" {
 		return false
 	}
-	return !strings.Contains(strings.TrimPrefix(path, "/"), "/")
+	if strings.Contains(shortCode, "/") {
+		return false
+	}
+	return shortcode.IsValidPattern(shortCode)
 }
 
 func reqIDFromRequest(r *http.Request) string {

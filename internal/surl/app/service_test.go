@@ -329,6 +329,7 @@ func TestServiceMapCacheHitPositiveAndNegative(t *testing.T) {
 	fcache := newFakeCache()
 	svc := NewService(repo, fcache)
 	svc.SetClock(newFixedClock(1700000000000))
+	missingShortCode := "DEADBEEFDEADBEEF"
 
 	created, err := svc.Create(context.Background(), "www.baidu.com", 0)
 	require.NoError(t, err)
@@ -339,10 +340,12 @@ func TestServiceMapCacheHitPositiveAndNegative(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), repo.lookupCount.Load(), "write-through cache should avoid DB lookup on /map")
 
-	_, err = svc.Map(context.Background(), "NotExist88", "req-3")
+	_, err = svc.Map(context.Background(), missingShortCode, "req-3")
 	require.Error(t, err)
-	_, err = svc.Map(context.Background(), "NotExist88", "req-4")
+	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
+	_, err = svc.Map(context.Background(), missingShortCode, "req-4")
 	require.Error(t, err)
+	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
 	assert.Equal(t, int64(1), repo.lookupCount.Load(), "negative cache should avoid repeated DB lookups")
 }
 
