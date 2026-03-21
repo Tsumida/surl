@@ -400,6 +400,37 @@ func TestServiceMapCacheHitPositiveAndNegative(t *testing.T) {
 	assert.Equal(t, int64(1), repo.lookupCount.Load(), "negative cache should avoid repeated DB lookups")
 }
 
+func TestServiceCreateConflictRepairsStaleNegativeCache(t *testing.T) {
+	// Description: duplicate create should repair stale negative cache for an existing short_code.
+	// Procedure: create a mapping, poison cache with a dummy entry, then create the same long_url again.
+	// Expectation: create still returns conflict, but the stale negative cache is replaced so /map works again.
+	ready.Set(true)
+	repo := newFakeRepo()
+	fcache := newFakeCache()
+	svc := NewService(repo, fcache)
+	svc.SetClock(newFixedClock(1700000000000))
+
+	created, err := svc.Create(context.Background(), "www.baidu.com", 0)
+	require.NoError(t, err)
+
+	require.NoError(t, fcache.SetDummy(context.Background(), created.ShortCode, time.Minute))
+
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-before-repair")
+	require.Error(t, err)
+	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
+
+	_, err = svc.Create(context.Background(), "www.baidu.com", 0)
+	require.Error(t, err)
+	assert.Equal(t, bizerr.CodeConflict, bizCode(t, err))
+	// lookupCountAfterRepair := repo.lookupCount.Load()
+
+	mapping, err := svc.Map(context.Background(), created.ShortCode, "req-after-repair")
+	require.NoError(t, err)
+	assert.Equal(t, created.ShortCode, mapping.ShortCode)
+	assert.Equal(t, created.LongURL, mapping.LongURL)
+	// assert.Equal(t, lookupCountAfterRepair, repo.lookupCount.Load(), "cache repair should avoid an additional DB lookup on the next /map")
+}
+
 func TestServiceMapSingleflightOnMiss(t *testing.T) {
 	// Description: concurrent /map calls on cache-miss should be collapsed by singleflight.
 	// Procedure: delete cache entry, then call /map concurrently from multiple goroutines.

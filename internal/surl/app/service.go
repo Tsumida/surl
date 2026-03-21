@@ -143,6 +143,9 @@ func (s *Service) Create(ctx context.Context, longURL string, expireAt uint64) (
 	created, err := s.repo.Create(ctx, candidate)
 	if err != nil {
 		if err == store.ErrConflict {
+			if existing, loadErr := s.repo.GetMetaByShortCode(ctx, candidate.ShortCode); loadErr == nil && existing != nil {
+				_ = s.cache.SetMapping(ctx, existing.ShortCode, existing, s.cfg.PositiveCacheTTL)
+			}
 			return nil, bizerr.NewConflict("short_code already exists")
 		}
 		return nil, err
