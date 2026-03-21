@@ -13,6 +13,8 @@ import (
 	"github.com/IBM/sarama"
 	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
+	"go.opentelemetry.io/otel"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -51,8 +53,7 @@ func NewClickEventMessage(reqID string, shortCode string, tsMS uint64) lunakafka
 }
 
 type queuedEvent struct {
-	ctx context.Context
-	ev  Event
+	ev Event
 }
 
 type BatchPublisher interface {
@@ -121,7 +122,7 @@ func (p *ClickEventProducer) Publish(ctx context.Context, msg lunakafka.Message)
 	if err != nil {
 		return -1, -1, err
 	}
-	if err := p.batcher.Enqueue(ctx, ev); err != nil {
+	if err := p.batcher.PublishBatch(ctx, []Event{ev}); err != nil {
 		return -1, -1, err
 	}
 	// The batcher is asynchronous; partition/offset are only known when the batch is flushed.
@@ -167,7 +168,7 @@ func parseClickEventMessage(msg lunakafka.Message) (Event, error) {
 	}, nil
 }
 
-func NewKafkaProducer(brokers string, cfg *sarama.Config, topic string) (*ClickEventProducer, error) {
+func NewKafkaBatcher(brokers string, cfg *sarama.Config, topic string) (*EventBatcher, error) {
 	brokers = strings.TrimSpace(brokers)
 	if brokers == "" {
 		return nil, errors.New("empty kafka brokers")
@@ -190,15 +191,18 @@ func NewKafkaProducer(brokers string, cfg *sarama.Config, topic string) (*ClickE
 		flushInterval: defaultBatchFlushInterval,
 	}
 	batcher.startBatchLoop()
+	return batcher, nil
+}
+
+func NewKafkaProducer(brokers string, cfg *sarama.Config, topic string) (*ClickEventProducer, error) {
+	batcher, err := NewKafkaBatcher(brokers, cfg, topic)
+	if err != nil {
+		return nil, err
+	}
 	return &ClickEventProducer{batcher: batcher}, nil
 }
 
 func (p *EventBatcher) startBatchLoop() {
-	logger := log.GlobalLog()
-	if logger == nil {
-		logger = zap.NewNop()
-	}
-	l := logger.With(zap.String("component", "click_event_batcher"))
 	go func() {
 		defer close(p.batchLoopDone)
 
@@ -206,32 +210,26 @@ func (p *EventBatcher) startBatchLoop() {
 		defer ticker.Stop()
 
 		batch := make([]Event, 0, p.batchSize)
-		var batchCtx context.Context
 		flush := func() {
 			if len(batch) == 0 {
 				return
 			}
-			ctx := batchCtx
-			if ctx == nil {
-				ctx = context.Background()
-			}
+			ctx, span := newAsyncBatchContext()
+			defer span.End()
+			logger := log.Logger(ctx).With(zap.String("component", "click_event_batcher"))
 			if err := p.publisher.PublishBatch(ctx, batch); err != nil {
-				l.Warn("failed to flush kafka producer batch", zap.Error(err), zap.Int("events", len(batch)))
+				logger.Warn("failed to flush kafka producer batch", zap.Error(err), zap.Int("events", len(batch)))
 			}
 			batch = batch[:0]
-			batchCtx = nil
 		}
 
 		for {
 			select {
 			case qe, ok := <-p.enqueueCh:
 				if !ok {
-					l.Warn("click event batch loop stopping")
+					log.GlobalLog().Warn("click event batch loop stopping", zap.String("component", "click_event_batcher"))
 					flush()
 					return
-				}
-				if batchCtx == nil {
-					batchCtx = qe.ctx
 				}
 				batch = append(batch, qe.ev)
 				if len(batch) >= p.batchSize {
@@ -242,6 +240,18 @@ func (p *EventBatcher) startBatchLoop() {
 			}
 		}
 	}()
+}
+
+func newAsyncBatchContext() (context.Context, oteltrace.Span) {
+	ctx, span := otel.Tracer("github.com/tsumida/surl/internal/surl/count").Start(
+		context.Background(),
+		"click_event_batch.flush",
+	)
+	sc := span.SpanContext()
+	if sc.IsValid() {
+		ctx = log.WithTrace(ctx, sc.TraceID().String(), sc.SpanID().String(), "", sc.TraceFlags().IsSampled())
+	}
+	return ctx, span
 }
 
 func batchKey(events []Event) []byte {
@@ -261,12 +271,22 @@ func batchKey(events []Event) []byte {
 	return []byte(shortCode)
 }
 
+func (p *EventBatcher) PublishBatch(ctx context.Context, events []Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	for _, ev := range events {
+		if err := p.Enqueue(ctx, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *EventBatcher) Enqueue(ctx context.Context, ev Event) error {
+	_ = ctx
 	if p == nil || p.publisher == nil {
 		return errors.New("nil batcher")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	p.mu.RLock()
 	if p.closed {
@@ -275,16 +295,13 @@ func (p *EventBatcher) Enqueue(ctx context.Context, ev Event) error {
 	}
 
 	select {
-	case p.enqueueCh <- queuedEvent{ctx: context.WithoutCancel(ctx), ev: ev}:
+	case p.enqueueCh <- queuedEvent{ev: ev}:
 		p.mu.RUnlock()
 		return nil
 	default:
 		p.mu.RUnlock()
 		// Keep /map reliable: drop when the local batch queue is congested (bounded loss).
 		return errors.New("kafka producer queue full")
-	case <-ctx.Done():
-		p.mu.RUnlock()
-		return ctx.Err()
 	}
 }
 

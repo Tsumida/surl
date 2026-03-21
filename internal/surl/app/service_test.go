@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsumida/surl/internal/surl/bizerr"
 	"github.com/tsumida/surl/internal/surl/cache"
+	"github.com/tsumida/surl/internal/surl/count"
 	"github.com/tsumida/surl/internal/surl/domain"
 	"github.com/tsumida/surl/internal/surl/ready"
 	"github.com/tsumida/surl/internal/surl/shortcode"
@@ -198,6 +199,56 @@ func cloneEntry(in *cache.Entry) *cache.Entry {
 	}
 }
 
+type fakeReqDeduper struct {
+	marked  bool
+	err     error
+	lastID  string
+	lastTTL time.Duration
+}
+
+func (d *fakeReqDeduper) Mark(_ context.Context, reqID string, ttl time.Duration) (bool, error) {
+	d.lastID = reqID
+	d.lastTTL = ttl
+	if d.err != nil {
+		return false, d.err
+	}
+	return d.marked, nil
+}
+
+type fakeBatchPublisher struct {
+	mu     sync.Mutex
+	calls  [][]count.Event
+	err    error
+	called chan struct{}
+}
+
+func newFakeBatchPublisher() *fakeBatchPublisher {
+	return &fakeBatchPublisher{called: make(chan struct{}, 4)}
+}
+
+func (p *fakeBatchPublisher) PublishBatch(_ context.Context, events []count.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, append([]count.Event(nil), events...))
+	select {
+	case p.called <- struct{}{}:
+	default:
+	}
+	return p.err
+}
+
+func (p *fakeBatchPublisher) Close() error { return nil }
+
+func (p *fakeBatchPublisher) snapshotCalls() [][]count.Event {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([][]count.Event, 0, len(p.calls))
+	for _, call := range p.calls {
+		out = append(out, append([]count.Event(nil), call...))
+	}
+	return out
+}
+
 func TestRegexShortCode(t *testing.T) {
 	assert.True(t, shortcode.IsValidPattern("1005C93D07A2460B"))
 }
@@ -219,7 +270,7 @@ func TestServiceCreateGetMapFlow(t *testing.T) {
 	assert.NotZero(t, created.ID)
 	assert.NotEmpty(t, created.ShortCode)
 	assert.Equal(t, svc.nextShortCode("www.baidu.com?k=v"), created.ShortCode)
-	assert.Regexp(t, regexp.MustCompile(`^[0-9A-F]{1,16}$`), created.ShortCode)
+	assert.Regexp(t, regexp.MustCompile(`^[0-9A-F]{16}$`), created.ShortCode)
 
 	got, err := svc.Get(context.Background(), created.ID)
 	require.NoError(t, err)
@@ -264,7 +315,7 @@ func TestNextShortCodeDeterministicHex(t *testing.T) {
 
 	assert.Equal(t, code1, code2)
 	assert.NotEqual(t, code1, code3)
-	assert.Regexp(t, regexp.MustCompile(`^[0-9A-F]{1,16}$`), code1)
+	assert.Regexp(t, regexp.MustCompile(`^[0-9A-F]{16}$`), code1)
 }
 
 func TestServiceDisableEnableAndMapContract(t *testing.T) {
@@ -407,6 +458,47 @@ func TestServiceMapExpiredAndValidation(t *testing.T) {
 	_, err = svc.Map(context.Background(), created.ShortCode, "req-1")
 	require.Error(t, err)
 	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
+}
+
+func TestServiceMapPublishesSingleEventBatchAfterDedup(t *testing.T) {
+	// Description: /map should publish one click event through the batch-oriented sink after req_id dedupe succeeds.
+	// Procedure: configure a deduper and batch publisher, then map an existing short_code once.
+	// Expectation: publisher receives exactly one batch containing the expected event payload.
+	ready.Set(true)
+	repo := newFakeRepo()
+	fcache := newFakeCache()
+	clock := newFixedClock(1700000000123)
+	svc := NewService(repo, fcache)
+	svc.SetClock(clock)
+
+	deduper := &fakeReqDeduper{marked: true}
+	publisher := newFakeBatchPublisher()
+	svc.SetReqDeduper(deduper)
+	svc.SetClickPublisher(publisher)
+
+	created, err := svc.Create(context.Background(), "https://example.com/publish", 0)
+	require.NoError(t, err)
+
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-publish-1")
+	require.NoError(t, err)
+
+	select {
+	case <-publisher.called:
+	case <-time.After(time.Second):
+		t.Fatal("expected click event batch to be published")
+	}
+
+	assert.Equal(t, "req-publish-1", deduper.lastID)
+	assert.Greater(t, deduper.lastTTL, defaultReqDedupTTL)
+
+	calls := publisher.snapshotCalls()
+	require.Len(t, calls, 1)
+	require.Len(t, calls[0], 1)
+	assert.Equal(t, count.Event{
+		ReqID:     "req-publish-1",
+		ShortCode: created.ShortCode,
+		TSMS:      uint64(1700000000123),
+	}, calls[0][0])
 }
 
 func bizCode(t *testing.T, err error) int32 {

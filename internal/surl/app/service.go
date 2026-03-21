@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/cespare/xxhash/v2"
-	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
 	"github.com/tsumida/surl/internal/surl/bizerr"
 	"github.com/tsumida/surl/internal/surl/cache"
@@ -74,26 +73,26 @@ func (realClock) Now() time.Time {
 }
 
 type Service struct {
-	repo     store.Repository
-	cache    cache.Cache
-	deduper  cache.ReqDeduper
-	cleaner  cache.RuntimeCleaner
-	producer lunakafka.Producer
-	cfg      Config
-	clock    Clock
-	sf       singleflight.Group
-	seq      atomic.Uint64
+	repo           store.Repository
+	cache          cache.Cache
+	deduper        cache.ReqDeduper
+	cleaner        cache.RuntimeCleaner
+	clickPublisher count.BatchPublisher
+	cfg            Config
+	clock          Clock
+	sf             singleflight.Group
+	seq            atomic.Uint64
 }
 
 func NewService(repo store.Repository, cache cache.Cache) *Service {
 	return &Service{
-		repo:     repo,
-		cache:    cache,
-		deduper:  nil,
-		cleaner:  nil,
-		producer: nil,
-		cfg:      DefaultConfig(),
-		clock:    realClock{},
+		repo:           repo,
+		cache:          cache,
+		deduper:        nil,
+		cleaner:        nil,
+		clickPublisher: nil,
+		cfg:            DefaultConfig(),
+		clock:          realClock{},
 	}
 }
 
@@ -115,8 +114,8 @@ func (s *Service) SetRuntimeCleaner(cleaner cache.RuntimeCleaner) {
 	s.cleaner = cleaner
 }
 
-func (s *Service) SetClickProducer(p lunakafka.Producer) {
-	s.producer = p
+func (s *Service) SetClickPublisher(p count.BatchPublisher) {
+	s.clickPublisher = p
 }
 
 func (s *Service) Create(ctx context.Context, longURL string, expireAt uint64) (*domain.Mapping, error) {
@@ -340,7 +339,7 @@ func (s *Service) resolveWorkingMapping(ctx context.Context, shortCode string) (
 }
 
 func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, reqID string) {
-	if s.producer == nil || s.deduper == nil {
+	if s.clickPublisher == nil || s.deduper == nil {
 		return
 	}
 	reqID = strings.TrimSpace(reqID)
@@ -359,7 +358,11 @@ func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, re
 		return
 	}
 	now := uint64(s.clock.Now().UnixMilli())
-	_, _, err = s.producer.Publish(ctx, count.NewClickEventMessage(reqID, shortCode, now))
+	err = s.clickPublisher.PublishBatch(ctx, []count.Event{{
+		ReqID:     reqID,
+		ShortCode: shortCode,
+		TSMS:      now,
+	}})
 	if err != nil {
 		log.GlobalLog().Error("failed to enqueue click event; skip", zap.String("req_id", reqID), zap.String("short_code", shortCode), zap.Error(err))
 	}
@@ -367,7 +370,7 @@ func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, re
 
 func (s *Service) nextShortCode(longURL string) string {
 	value := xxhash.Sum64String(longURL)
-	return fmt.Sprintf("%X", value)
+	return fmt.Sprintf("%016X", value)
 }
 
 func (s *Service) negativeTTL() time.Duration {

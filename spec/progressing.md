@@ -13,6 +13,10 @@ Add deterministic fuzzing case from spec.
 
 ## Done
 
+- [x] Fixed deterministic short-code generation to always emit 16-character uppercase hex so `/create` output is accepted by `/map` validation.
+
+- [x] Switched `/map` click-event handoff to the batch-oriented publisher interface and create a fresh async trace/span per flushed Kafka batch so request traces are not reused across mixed batches.
+
 - [x] Tightened HTTP redirect routing so invalid probe-like paths such as `/service` no longer fall through to internal `/Map` and produce `invalid short code`.
 - [x] Run full live integration verification in your environment. Start stack and run integration tests to confirm real data path through Kafka, MySQL, Redis.
 - [x] Restored `tools/modelgen` as an isolated Go module so generator-only GORM dependencies do not conflict with runtime GORM upgrades in the root module.

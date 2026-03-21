@@ -61,11 +61,11 @@ func main() {
 		if kafkaBrokers != "" {
 			topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
 			kafkaCfg := sarama.NewConfig()
-			producer, err := count.NewKafkaProducer(kafkaBrokers, kafkaCfg, topic)
+			batcher, err := count.NewKafkaBatcher(kafkaBrokers, kafkaCfg, topic)
 			if err != nil {
 				log.GlobalLog().Warn("failed to init kafka producer; /map will be lossy", zap.Error(err))
 			} else {
-				appService.SetClickProducer(producer)
+				appService.SetClickPublisher(batcher)
 			}
 		}
 
@@ -106,6 +106,10 @@ func main() {
 		func() error {
 			infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
 			return nil
+		},
+		func() error {
+			// todo: PProf
+			return infra.InitGopprof(":6060")
 		},
 		func() error {
 			return lunamysql.InitMySQL(
