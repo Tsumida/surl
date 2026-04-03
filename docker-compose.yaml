@@ -80,6 +80,7 @@ services:
         condition: service_healthy
     environment:
       APP_NAME: surl
+      APP_CONFIG_PATH: /app/config/app-surl.toml
       BIND_ADDR: ":8080"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
@@ -111,6 +112,7 @@ services:
         condition: service_started
     environment:
       APP_NAME: surl-count-consumer
+      APP_CONFIG_PATH: /app/config/app-surl-consumer.toml
       MYSQL_USER: root
       MYSQL_PASSWORD: helloworld
       MYSQL_HOST: mysql

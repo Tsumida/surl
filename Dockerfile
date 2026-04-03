@@ -17,11 +17,13 @@ FROM busybox:1.37.0
 WORKDIR /app
 COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /app/code/config /app/config
 COPY --from=builder /app/surl /app/surl
 COPY --from=builder /app/surl-count-consumer /app/surl-count-consumer
 COPY --from=builder /app/surl-preheat /app/surl-preheat
 
 ENV TZ=Asia/Shanghai
+ENV APP_CONFIG_PATH=/app/config/app-surl.toml
 ENV BIND_ADDR=:8080
 ENV MYSQL_USER=root
 ENV MYSQL_PASSWORD=helloworld

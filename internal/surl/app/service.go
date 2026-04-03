@@ -140,17 +140,16 @@ func (s *Service) Create(ctx context.Context, longURL string, expireAt uint64) (
 		UpdatedAt:  now,
 		Version:    1,
 	}
+	// todo: Using a batcher (100ms or 100 requests)
 	created, err := s.repo.Create(ctx, candidate)
 	if err != nil {
 		if err == store.ErrConflict {
-			if existing, loadErr := s.repo.GetMetaByShortCode(ctx, candidate.ShortCode); loadErr == nil && existing != nil {
-				_ = s.cache.SetMapping(ctx, existing.ShortCode, existing, s.cfg.PositiveCacheTTL)
-			}
 			return nil, bizerr.NewConflict("short_code already exists")
 		}
 		return nil, err
 	}
 
+	// async creating
 	_ = s.cache.SetMapping(ctx, created.ShortCode, created, s.cfg.PositiveCacheTTL)
 	return created, nil
 }
@@ -165,7 +164,7 @@ func (s *Service) Enable(ctx context.Context, id uint64) (*domain.Mapping, error
 	current, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		if err == store.ErrNotFound {
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("enable mapping id=%d: not found", id))
 		}
 		return nil, err
 	}
@@ -181,7 +180,7 @@ func (s *Service) Enable(ctx context.Context, id uint64) (*domain.Mapping, error
 	updated, err := s.repo.UpdateStatus(ctx, id, domain.StatusWorking, now)
 	if err != nil {
 		if err == store.ErrNotFound {
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("enable mapping id=%d: not found during status update", id))
 		}
 		return nil, err
 	}
@@ -199,7 +198,7 @@ func (s *Service) Disable(ctx context.Context, id uint64) (*domain.Mapping, erro
 	current, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		if err == store.ErrNotFound {
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("disable mapping id=%d: not found", id))
 		}
 		return nil, err
 	}
@@ -215,7 +214,7 @@ func (s *Service) Disable(ctx context.Context, id uint64) (*domain.Mapping, erro
 	updated, err := s.repo.UpdateStatus(ctx, id, domain.StatusDisabled, now)
 	if err != nil {
 		if err == store.ErrNotFound {
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("disable mapping id=%d: not found during status update", id))
 		}
 		return nil, err
 	}
@@ -233,7 +232,7 @@ func (s *Service) Delete(ctx context.Context, id uint64) error {
 	current, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		if err == store.ErrNotFound {
-			return bizerr.NewNotFound("not-found")
+			return bizerr.NewNotFound(fmt.Sprintf("delete mapping id=%d: not found", id))
 		}
 		return err
 	}
@@ -241,7 +240,7 @@ func (s *Service) Delete(ctx context.Context, id uint64) error {
 	now := uint64(s.clock.Now().UnixMilli())
 	if err := s.repo.Delete(ctx, id, now); err != nil {
 		if err == store.ErrNotFound {
-			return bizerr.NewNotFound("not-found")
+			return bizerr.NewNotFound(fmt.Sprintf("delete mapping id=%d: not found during delete", id))
 		}
 		if err == store.ErrConflict {
 			return bizerr.NewConflict("version conflict")
@@ -277,7 +276,7 @@ func (s *Service) Get(ctx context.Context, id uint64) (*domain.Mapping, error) {
 		return deleted, nil
 	}
 	if derr == store.ErrNotFound {
-		return nil, bizerr.NewNotFound("not-found")
+		return nil, bizerr.NewNotFound(fmt.Sprintf("get mapping id=%d: not found in active or deleted records", id))
 	}
 	return nil, derr
 }
@@ -303,14 +302,14 @@ func (s *Service) resolveWorkingMapping(ctx context.Context, shortCode string) (
 	entry, hit, err := s.cache.Get(ctx, shortCode)
 	if err == nil && hit {
 		if entry == nil || entry.Dummy {
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: cached negative entry", shortCode))
 		}
 		mapping := entry.ToDomainMapping(shortCode)
 		if mapping == nil {
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: cached entry is invalid", shortCode))
 		}
-		if mapping.Status != domain.StatusWorking || mapping.IsExpired(now) {
-			return nil, bizerr.NewNotFound("not-found")
+		if err := workingMappingUnavailableErr(shortCode, mapping, now); err != nil {
+			return nil, err
 		}
 		return mapping.Clone(), nil
 	}
@@ -319,14 +318,14 @@ func (s *Service) resolveWorkingMapping(ctx context.Context, shortCode string) (
 		resolved, loadErr := s.repo.GetMetaByShortCode(ctx, shortCode)
 		if loadErr == store.ErrNotFound {
 			_ = s.cache.SetDummy(ctx, shortCode, s.negativeTTL())
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: not found in store", shortCode))
 		}
 		if loadErr != nil {
 			return nil, loadErr
 		}
-		if resolved.Status != domain.StatusWorking || resolved.IsExpired(now) {
+		if err := workingMappingUnavailableErr(shortCode, resolved, now); err != nil {
 			_ = s.cache.SetDummy(ctx, shortCode, s.negativeTTL())
-			return nil, bizerr.NewNotFound("not-found")
+			return nil, err
 		}
 		_ = s.cache.SetMapping(ctx, shortCode, resolved, s.cfg.PositiveCacheTTL)
 		return resolved.Clone(), nil
@@ -336,9 +335,37 @@ func (s *Service) resolveWorkingMapping(ctx context.Context, shortCode string) (
 	}
 	mapping, ok := result.(*domain.Mapping)
 	if !ok || mapping == nil {
-		return nil, bizerr.NewNotFound("not-found")
+		return nil, bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: resolution returned empty mapping", shortCode))
 	}
 	return mapping.Clone(), nil
+}
+
+func workingMappingUnavailableErr(shortCode string, mapping *domain.Mapping, now uint64) error {
+	if mapping == nil {
+		return bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: mapping is nil", shortCode))
+	}
+	if mapping.Status != domain.StatusWorking {
+		return bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: status=%s", shortCode, mappingStatusString(mapping.Status)))
+	}
+	if mapping.IsExpired(now) {
+		return bizerr.NewNotFound(fmt.Sprintf("map short_code=%s: expired at=%d now=%d", shortCode, mapping.ExpireAt, now))
+	}
+	return nil
+}
+
+func mappingStatusString(status domain.Status) string {
+	switch status {
+	case domain.StatusDraft:
+		return "draft"
+	case domain.StatusWorking:
+		return "working"
+	case domain.StatusDisabled:
+		return "disabled"
+	case domain.StatusDeleted:
+		return "deleted"
+	default:
+		return fmt.Sprintf("unknown(%d)", status)
+	}
 }
 
 func (s *Service) tryProduceClickEvent(ctx context.Context, shortCode string, reqID string) {

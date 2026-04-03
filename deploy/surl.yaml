@@ -14,6 +14,83 @@ data:
   KAFKA_CONSUMER_GROUP: surl-count-consumer
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger.tinyinfra.dev:4318
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  app-surl.toml: |
+    [app]
+    app_name = "surl"
+
+    [app.log]
+    level = "warn"
+
+    [app.trace]
+    enabled = false
+
+    [app.pprof]
+    mode = "dynamic"
+    enabled = true
+
+    [redis]
+    [redis.default]
+    addr = "redis.tinyinfra.dev"
+    port = 6379
+    password = ""
+    db = 0
+
+    [mysql]
+    max_open_conns = 200
+    max_idle_conns = 100
+    max_idle_time = "30s"
+
+    [mysql.default]
+    host = "mysql.tinyinfra.dev"
+    port = 3306
+    username = "root"
+    password = "helloworld"
+    database = "surl"
+    ping_enabled = true
+
+    [kafka]
+    [kafka.producer.default]
+    brokers = ["kafka.tinyinfra.dev:9092"]
+    topic = "surl-count-event"
+    acks = "all"
+  app-surl-consumer.toml: |
+    [app]
+    app_name = "surl-count-consumer"
+
+    [app.log]
+    level = "warn"
+
+    [app.trace]
+    enabled = false
+
+    [app.pprof]
+    enabled = false
+
+    [redis]
+    [redis.default]
+    addr = "redis.tinyinfra.dev"
+    port = 6379
+    password = ""
+    db = 0
+
+    [mysql]
+    max_open_conns = 200
+    max_idle_conns = 100
+    max_idle_time = "30s"
+
+    [mysql.default]
+    host = "mysql.tinyinfra.dev"
+    port = 3306
+    username = "root"
+    password = "helloworld"
+    database = "surl"
+    ping_enabled = true
+
+    [kafka]
+    [kafka.consumer.default]
+    brokers = ["kafka.tinyinfra.dev:9092"]
+    topic = "surl-count-event"
+    consumer_group = "surl-count-consumer"
 ---
 apiVersion: v1
 kind: Secret
@@ -40,6 +117,10 @@ spec:
       labels:
         app: surl
     spec:
+      volumes:
+        - name: app-config
+          configMap:
+            name: surl-runtime-config
       containers:
         - name: surl
           image: surl:latest
@@ -54,6 +135,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: pprof
+              containerPort: 6060
             - name: metrics
               containerPort: 9090
           readinessProbe:
@@ -71,6 +154,8 @@ spec:
           env:
             - name: APP_NAME
               value: "surl"
+            - name: APP_CONFIG_PATH
+              value: "/app/config/app-surl.toml"
             - name: BIND_ADDR
               value: ":8080"
             - name: MYSQL_HOST
@@ -128,6 +213,11 @@ spec:
                 secretKeyRef:
                   name: surl-runtime-secret
                   key: REDIS_PWD
+          volumeMounts:
+            - name: app-config
+              mountPath: /app/config/app-surl.toml
+              subPath: app-surl.toml
+              readOnly: true
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -144,6 +234,10 @@ spec:
       labels:
         app: surl-count-consumer
     spec:
+      volumes:
+        - name: app-config
+          configMap:
+            name: surl-runtime-config
       containers:
         - name: surl-count-consumer
           image: surl:latest
@@ -176,6 +270,8 @@ spec:
           env:
             - name: APP_NAME
               value: "surl-count-consumer"
+            - name: APP_CONFIG_PATH
+              value: "/app/config/app-surl-consumer.toml"
             - name: SURL_COUNT_CONSUMER_BIND_ADDR
               value: ":8080"
             - name: MYSQL_HOST
@@ -238,6 +334,11 @@ spec:
                 secretKeyRef:
                   name: surl-runtime-secret
                   key: REDIS_PWD
+          volumeMounts:
+            - name: app-config
+              mountPath: /app/config/app-surl-consumer.toml
+              subPath: app-surl-consumer.toml
+              readOnly: true
 ---
 apiVersion: v1
 kind: Service
@@ -247,13 +348,14 @@ metadata:
   labels:
     app: surl
 spec:
-  type: LoadBalancer
-  externalIPs:
-    - 192.168.0.120
   ports:
     - name: http
       port: 8080
       targetPort: 8080
+      protocol: TCP
+    - name: pprof
+      port: 6060
+      targetPort: 6060
       protocol: TCP
     - name: metrics
       port: 9090
@@ -288,14 +390,37 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-  - host: surl.test.tinyinfra.dev
-    http:
-      paths:
-      - path: /
-        pathType: Prefix
-        backend:
-          service:
-            name: surl
-            port:
-              number: 8080
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: surl
+                port:
+                  number: 8080
+          - path: /debug/pprof
+            pathType: Prefix
+            backend:
+              service:
+                name: surl
+                port:
+                  number: 6060
+    - host: surl.test.tinyinfra.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: surl
+                port:
+                  number: 8080
+          - path: /debug/pprof
+            pathType: Prefix
+            backend:
+              service:
+                name: surl
+                port:
+                  number: 6060
 ---

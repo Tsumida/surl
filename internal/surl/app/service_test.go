@@ -489,6 +489,33 @@ func TestServiceMapExpiredAndValidation(t *testing.T) {
 	_, err = svc.Map(context.Background(), created.ShortCode, "req-1")
 	require.Error(t, err)
 	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
+	assert.Equal(t, fmt.Sprintf("map short_code=%s: expired at=%d now=%d", created.ShortCode, created.ExpireAt, uint64(1700000000200)), err.Error())
+}
+
+func TestServiceMapReturnsPreciseNotFoundMessages(t *testing.T) {
+	// Description: /map not-found responses should explain the specific reason for the miss.
+	// Procedure: exercise a missing short_code and a disabled mapping.
+	// Expectation: both errors keep not-found biz code but expose distinct messages.
+	ready.Set(true)
+	repo := newFakeRepo()
+	fcache := newFakeCache()
+	svc := NewService(repo, fcache)
+	svc.SetClock(newFixedClock(1700000000000))
+
+	_, err := svc.Map(context.Background(), "DEADBEEFDEADBEEF", "req-miss")
+	require.Error(t, err)
+	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
+	assert.Equal(t, "map short_code=DEADBEEFDEADBEEF: not found in store", err.Error())
+
+	created, err := svc.Create(context.Background(), "https://example.com/disabled", 0)
+	require.NoError(t, err)
+	_, err = svc.Disable(context.Background(), created.ID)
+	require.NoError(t, err)
+
+	_, err = svc.Map(context.Background(), created.ShortCode, "req-disabled")
+	require.Error(t, err)
+	assert.Equal(t, bizerr.CodeNotFound, bizCode(t, err))
+	assert.Equal(t, fmt.Sprintf("map short_code=%s: status=disabled", created.ShortCode), err.Error())
 }
 
 func TestServiceMapPublishesSingleEventBatchAfterDedup(t *testing.T) {

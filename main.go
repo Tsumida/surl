@@ -13,8 +13,8 @@ import (
 	"github.com/tsumida/lunaship/infra"
 	"github.com/tsumida/lunaship/interceptor"
 	"github.com/tsumida/lunaship/log"
+	"github.com/tsumida/lunaship/module"
 	lunamysql "github.com/tsumida/lunaship/mysql"
-	lunaredis "github.com/tsumida/lunaship/redis"
 	"github.com/tsumida/lunaship/service"
 	"github.com/tsumida/lunaship/utils"
 	"github.com/tsumida/surl/gen/surlv1/surlv1connect"
@@ -25,7 +25,6 @@ import (
 	"github.com/tsumida/surl/internal/surl/store"
 	"github.com/tsumida/surl/internal/surl/transport"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 func main() {
@@ -35,16 +34,17 @@ func main() {
 	if os.Getenv("ERR_FILE") == "" {
 		_ = os.Setenv("ERR_FILE", "./tmp/err.log")
 	}
+	if os.Getenv("APP_CONFIG_PATH") == "" {
+		_ = os.Setenv("APP_CONFIG_PATH", "./config/app-surl.toml")
+	}
 
 	bindAddr := utils.StrOrDefault(os.Getenv("BIND_ADDR"), ":8080")
-	mysqlConf := lunamysql.LoadMySQLConfFromEnv(false)
-	redisConf := lunaredis.LoadRedisConfigFromEnv()
 
 	ready.Set(false)
 
 	var appService *app.Service
 	var rootHandler http.Handler
-	bootstrap := func() error {
+	bootstrap := func(_ context.Context) error {
 		db := lunamysql.GlobalMySQL()
 		if db == nil {
 			return fmt.Errorf("mysql not initialized")
@@ -102,31 +102,16 @@ func main() {
 		}),
 	}
 
-	s.RunAfterInit(context.Background(), 10*time.Second,
-		func() error {
-			infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
-			return nil
-		},
-		func() error {
-			// todo: PProf
-			return infra.InitGopprof(":6060")
-		},
-		func() error {
-			return lunamysql.InitMySQL(
-				mysqlConf,
-				gorm.Config{Logger: lunamysql.NewMySQLGormLogger(mysqlConf)},
-				func(db *gorm.DB) error {
-					if db == nil {
-						return fmt.Errorf("nil mysql db")
-					}
-					return nil
-				},
-			)
-		},
-		func() error {
-			return lunaredis.InitRedis(context.Background(), redisConf, time.Second, 2)
-		},
-		bootstrap,
+	s.Run(
+		context.Background(),
+		module.NewModuleWrapper(
+			"app",
+			"Initialize surl application services",
+			bootstrap,
+			"log",
+			"redis",
+			"mysql",
+		),
 	)
 }
 

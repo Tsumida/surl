@@ -1,0 +1,38 @@
+[app]
+app_name = "surl"
+
+[app.log]
+level = "info"
+
+[app.trace]
+enabled = false
+
+[app.pprof]
+mode = "dynamic"
+enabled = true
+
+[redis]
+[redis.default]
+addr = "redis"
+port = 6379
+password = ""
+db = 0
+
+[mysql]
+max_open_conns = 200
+max_idle_conns = 100
+max_idle_time = "30s"
+
+[mysql.default]
+host = "mysql" 
+port = 3306
+username = "root"
+password = "helloworld"
+database = "surl"
+ping_enabled = true
+
+[kafka]
+[kafka.producer.default]
+brokers = ["kafka:9092"]
+topic = "surl-count-event"
+acks = "all"

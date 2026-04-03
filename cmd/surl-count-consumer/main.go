@@ -11,19 +11,17 @@ import (
 	"time"
 
 	"github.com/IBM/sarama"
-	redis "github.com/redis/go-redis/v9"
 	"github.com/tsumida/lunaship/infra"
 	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
+	"github.com/tsumida/lunaship/module"
 	lunamysql "github.com/tsumida/lunaship/mysql"
-	lunaredis "github.com/tsumida/lunaship/redis"
 	"github.com/tsumida/lunaship/service"
 	"github.com/tsumida/lunaship/utils"
 	"github.com/tsumida/surl/internal/surl/cache"
 	"github.com/tsumida/surl/internal/surl/count"
 	"github.com/tsumida/surl/internal/surl/metrics"
 	"go.uber.org/zap"
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -81,6 +79,9 @@ func main() {
 	if os.Getenv("ERR_FILE") == "" {
 		_ = os.Setenv("ERR_FILE", "./tmp/err.log")
 	}
+	if os.Getenv("APP_CONFIG_PATH") == "" {
+		_ = os.Setenv("APP_CONFIG_PATH", "./config/app-surl-consumer.toml")
+	}
 
 	if err := run(); err != nil {
 		log.GlobalLog().Error("count consumer exited with error", zap.Error(err))
@@ -89,12 +90,12 @@ func main() {
 }
 
 func run() error {
-	cfg, mysqlConf, redisConf, err := prepareConfig()
+	cfg, err := prepareConfig()
 	if err != nil {
 		return err
 	}
 
-	bootstrap := func() error {
+	bootstrap := func(_ context.Context) error {
 		runtime, err := prepareRuntime(cfg)
 		if err != nil {
 			return err
@@ -116,27 +117,25 @@ func run() error {
 		}),
 	}
 
-	svc.RunAfterInit(context.Background(), 10*time.Second,
-		func() error {
-			infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
-			return nil
-		},
-		func() error {
-			return lunamysql.InitMySQL(
-				mysqlConf,
-				gorm.Config{Logger: lunamysql.NewMySQLGormLogger(mysqlConf)},
-				func(db *gorm.DB) error {
-					if db == nil {
-						return fmt.Errorf("nil mysql db")
-					}
-					return nil
-				},
-			)
-		},
-		func() error {
-			return lunaredis.InitRedis(context.Background(), redisConf, time.Second, 2)
-		},
-		bootstrap,
+	svc.Run(
+		context.Background(),
+		module.NewModuleWrapper(
+			"metrics",
+			"Init metrics server",
+			func(_ context.Context) error {
+				infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
+				return nil
+			},
+			"log",
+		),
+		module.NewModuleWrapper(
+			"consumer",
+			"Start surl count consumer",
+			bootstrap,
+			"log",
+			"redis",
+			"mysql",
+		),
 	)
 
 	return nil
@@ -176,24 +175,21 @@ func startConsumer(ctx context.Context, runtime *appRuntime) error {
 	return nil
 }
 
-func prepareConfig() (appConfig, mysql.Config, *redis.UniversalOptions, error) {
+func prepareConfig() (appConfig, error) {
 	bindingAddr := utils.StrOrDefault(os.Getenv("SURL_COUNT_CONSUMER_BIND_ADDR"), "127.0.0.1:0")
 	brokers := strings.TrimSpace(os.Getenv("KAFKA_BROKERS"))
 	if brokers == "" {
-		return appConfig{}, mysql.Config{}, nil, fmt.Errorf("KAFKA_BROKERS is required")
+		return appConfig{}, fmt.Errorf("KAFKA_BROKERS is required")
 	}
 	consumerGroup := utils.StrOrDefault(os.Getenv("KAFKA_CONSUMER_GROUP"), "surl-count-consumer")
 	topic := utils.StrOrDefault(os.Getenv("KAFKA_COUNT_TOPIC"), "surl-count-event")
-
-	mysqlConf := lunamysql.LoadMySQLConfFromEnv(false)
-	redisConf := lunaredis.LoadRedisConfigFromEnv()
 
 	return appConfig{
 		bindAddr:      bindingAddr,
 		brokers:       brokers,
 		consumerGroup: consumerGroup,
 		topic:         topic,
-	}, mysqlConf, redisConf, nil
+	}, nil
 }
 
 func prepareRuntime(cfg appConfig) (*appRuntime, error) {
