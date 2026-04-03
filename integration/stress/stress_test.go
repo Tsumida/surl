@@ -31,7 +31,7 @@ const (
 	defaultTmpBaseURL           = "http://surl.test.tinyinfra.dev"
 	defaultTmpMySQLDSN          = "root:helloworld@tcp(192.168.0.120:3306)/surl?charset=utf8mb4&parseTime=true&loc=UTC"
 	defaultTmpCreateTotal       = 100000
-	defaultTmpCreateConcurrency = 64
+	defaultTmpCreateConcurrency = 512
 	defaultTmpMapConcurrency    = 256
 	defaultTmpRedirectSamples   = 1
 	defaultTmpRequestTimeout    = 10 * time.Second

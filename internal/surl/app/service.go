@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +28,8 @@ const (
 	defaultNegativeBaseTTL   = 30 * time.Second
 	defaultNegativeMaxJitter = 5 * time.Second
 	defaultReqDedupTTL       = 5 * time.Minute
+	defaultCreateBatchSize   = 128
+	defaultCreateBatchFlush  = 10 * time.Millisecond
 )
 
 type Config struct {
@@ -34,6 +37,8 @@ type Config struct {
 	NegativeBaseTTL   time.Duration
 	NegativeMaxJitter time.Duration
 	ReqDedupTTL       time.Duration
+	CreateBatchSize   int
+	CreateBatchFlush  time.Duration
 }
 
 func DefaultConfig() Config {
@@ -42,6 +47,8 @@ func DefaultConfig() Config {
 		NegativeBaseTTL:   defaultNegativeBaseTTL,
 		NegativeMaxJitter: defaultNegativeMaxJitter,
 		ReqDedupTTL:       defaultReqDedupTTL,
+		CreateBatchSize:   defaultCreateBatchSize,
+		CreateBatchFlush:  defaultCreateBatchFlush,
 	}
 }
 
@@ -58,6 +65,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ReqDedupTTL <= 0 {
 		c.ReqDedupTTL = d.ReqDedupTTL
+	}
+	if c.CreateBatchSize <= 0 {
+		c.CreateBatchSize = d.CreateBatchSize
+	}
+	if c.CreateBatchFlush <= 0 {
+		c.CreateBatchFlush = d.CreateBatchFlush
 	}
 	return c
 }
@@ -82,6 +95,8 @@ type Service struct {
 	clock          Clock
 	sf             singleflight.Group
 	seq            atomic.Uint64
+	createBatcher  *createBatcher
+	createOnce     sync.Once
 }
 
 func NewService(repo store.Repository, cache cache.Cache) *Service {
@@ -140,18 +155,57 @@ func (s *Service) Create(ctx context.Context, longURL string, expireAt uint64) (
 		UpdatedAt:  now,
 		Version:    1,
 	}
-	// todo: Using a batcher (100ms or 100 requests)
+	if !s.createBatchingEnabled() {
+		return s.createOne(ctx, candidate)
+	}
+	created, err := s.getCreateBatcher().enqueue(ctx, candidate)
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func (s *Service) createBatchingEnabled() bool {
+	return s.cfg.CreateBatchSize > 1 && s.cfg.CreateBatchFlush > 0
+}
+
+func (s *Service) getCreateBatcher() *createBatcher {
+	s.createOnce.Do(func() {
+		s.createBatcher = newCreateBatcher(s, s.cfg.CreateBatchSize, s.cfg.CreateBatchFlush)
+	})
+	return s.createBatcher
+}
+
+func (s *Service) createOne(ctx context.Context, candidate *domain.Mapping) (*domain.Mapping, error) {
 	created, err := s.repo.Create(ctx, candidate)
 	if err != nil {
 		if err == store.ErrConflict {
+			s.repairCreateConflictCache(context.WithoutCancel(ctx), candidate.ShortCode)
 			return nil, bizerr.NewConflict("short_code already exists")
 		}
 		return nil, err
 	}
 
-	// async creating
-	_ = s.cache.SetMapping(ctx, created.ShortCode, created, s.cfg.PositiveCacheTTL)
+	s.cacheCreatedMapping(context.WithoutCancel(ctx), created)
 	return created, nil
+}
+
+func (s *Service) cacheCreatedMapping(ctx context.Context, created *domain.Mapping) {
+	if created == nil {
+		return
+	}
+	_ = s.cache.SetMapping(ctx, created.ShortCode, created, s.cfg.PositiveCacheTTL)
+}
+
+func (s *Service) repairCreateConflictCache(ctx context.Context, shortCode string) {
+	if strings.TrimSpace(shortCode) == "" {
+		return
+	}
+	existing, err := s.repo.GetMetaByShortCode(ctx, shortCode)
+	if err != nil || existing == nil {
+		return
+	}
+	s.cacheCreatedMapping(ctx, existing)
 }
 
 func (s *Service) Enable(ctx context.Context, id uint64) (*domain.Mapping, error) {

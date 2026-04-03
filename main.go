@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,11 +130,25 @@ func loadAppConfigFromEnv() app.Config {
 		}
 		*dst = d
 	}
+	parseInt := func(key string, dst *int) {
+		raw := strings.TrimSpace(os.Getenv(key))
+		if raw == "" {
+			return
+		}
+		v, err := strconv.Atoi(raw)
+		if err != nil {
+			log.GlobalLog().Warn("invalid int env, using default", zap.String("key", key), zap.String("value", raw), zap.Error(err))
+			return
+		}
+		*dst = v
+	}
 
 	parse("SURL_POSITIVE_CACHE_TTL", &cfg.PositiveCacheTTL)
 	parse("SURL_NEGATIVE_BASE_TTL", &cfg.NegativeBaseTTL)
 	parse("SURL_NEGATIVE_MAX_JITTER", &cfg.NegativeMaxJitter)
 	parse("SURL_REQ_DEDUP_TTL", &cfg.ReqDedupTTL)
+	parseInt("SURL_CREATE_BATCH_SIZE", &cfg.CreateBatchSize)
+	parse("SURL_CREATE_BATCH_FLUSH", &cfg.CreateBatchFlush)
 	return cfg
 }
 

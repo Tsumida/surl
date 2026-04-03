@@ -44,6 +44,10 @@ type fakeRepo struct {
 	nextID      uint64
 	active      map[uint64]*domain.Mapping
 	deleted     map[uint64]*domain.Mapping
+	createErr   error
+	createCalls atomic.Int64
+	batchErr    error
+	batchCalls  atomic.Int64
 	lookupCount atomic.Int64
 	lookupDelay time.Duration
 }
@@ -57,6 +61,10 @@ func newFakeRepo() *fakeRepo {
 }
 
 func (r *fakeRepo) Create(_ context.Context, mapping *domain.Mapping) (*domain.Mapping, error) {
+	r.createCalls.Add(1)
+	if r.createErr != nil {
+		return nil, r.createErr
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, item := range r.active {
@@ -69,6 +77,42 @@ func (r *fakeRepo) Create(_ context.Context, mapping *domain.Mapping) (*domain.M
 	r.nextID++
 	r.active[cp.ID] = cp.Clone()
 	return cp, nil
+}
+
+func (r *fakeRepo) CreateBatch(_ context.Context, mappings []*domain.Mapping) ([]*domain.Mapping, error) {
+	r.batchCalls.Add(1)
+	if r.batchErr != nil {
+		return nil, r.batchErr
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	seen := make(map[string]struct{}, len(mappings))
+	for _, mapping := range mappings {
+		if mapping == nil {
+			return nil, assert.AnError
+		}
+		if _, ok := seen[mapping.ShortCode]; ok {
+			return nil, store.ErrConflict
+		}
+		seen[mapping.ShortCode] = struct{}{}
+		for _, item := range r.active {
+			if item.ShortCode == mapping.ShortCode {
+				return nil, store.ErrConflict
+			}
+		}
+	}
+
+	created := make([]*domain.Mapping, 0, len(mappings))
+	for _, mapping := range mappings {
+		cp := mapping.Clone()
+		cp.ID = r.nextID
+		r.nextID++
+		r.active[cp.ID] = cp.Clone()
+		created = append(created, cp)
+	}
+	return created, nil
 }
 
 func (r *fakeRepo) GetByID(_ context.Context, id uint64) (*domain.Mapping, error) {
@@ -300,6 +344,93 @@ func TestServiceCreateRejectsDuplicateLongURL(t *testing.T) {
 	_, err = svc.Create(context.Background(), "www.baidu.com", 0)
 	require.Error(t, err)
 	assert.Equal(t, bizerr.CodeConflict, bizCode(t, err))
+}
+
+func TestServiceCreateUsesBatchInsert(t *testing.T) {
+	// Description: concurrent create requests should be coalesced into one repository batch when size threshold is reached.
+	// Procedure: start four create requests together and configure batch size to four.
+	// Expectation: repository batch create is called once, single-row create is not used, and all requests succeed.
+	ready.Set(true)
+	repo := newFakeRepo()
+	fcache := newFakeCache()
+	svc := NewService(repo, fcache)
+	svc.SetClock(newFixedClock(1700000000000))
+	svc.SetConfig(Config{CreateBatchSize: 4, CreateBatchFlush: time.Second})
+
+	urls := []string{
+		"https://example.com/create/1",
+		"https://example.com/create/2",
+		"https://example.com/create/3",
+		"https://example.com/create/4",
+	}
+	results := make([]*domain.Mapping, len(urls))
+	errs := make([]error, len(urls))
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+	for i, longURL := range urls {
+		wg.Add(1)
+		go func(idx int, raw string) {
+			defer wg.Done()
+			<-start
+			results[idx], errs[idx] = svc.Create(context.Background(), raw, 0)
+		}(i, longURL)
+	}
+
+	close(start)
+	wg.Wait()
+
+	for i := range errs {
+		require.NoError(t, errs[i])
+		require.NotNil(t, results[i])
+		assert.NotZero(t, results[i].ID)
+		assert.Equal(t, svc.nextShortCode(urls[i]), results[i].ShortCode)
+	}
+	assert.Equal(t, int64(1), repo.batchCalls.Load())
+	assert.Equal(t, int64(0), repo.createCalls.Load())
+	assert.Len(t, repo.active, len(urls))
+}
+
+func TestServiceCreateBatchConflictFallsBackToSingleCreate(t *testing.T) {
+	// Description: when a repository batch create conflicts, service should retry each request individually.
+	// Procedure: force repository batch create to return conflict for two unique create requests.
+	// Expectation: both creates still succeed via single-row fallback and repository records one batch attempt plus two single creates.
+	ready.Set(true)
+	repo := newFakeRepo()
+	repo.batchErr = store.ErrConflict
+	fcache := newFakeCache()
+	svc := NewService(repo, fcache)
+	svc.SetClock(newFixedClock(1700000000000))
+	svc.SetConfig(Config{CreateBatchSize: 2, CreateBatchFlush: time.Second})
+
+	urls := []string{
+		"https://example.com/fallback/1",
+		"https://example.com/fallback/2",
+	}
+	results := make([]*domain.Mapping, len(urls))
+	errs := make([]error, len(urls))
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+	for i, longURL := range urls {
+		wg.Add(1)
+		go func(idx int, raw string) {
+			defer wg.Done()
+			<-start
+			results[idx], errs[idx] = svc.Create(context.Background(), raw, 0)
+		}(i, longURL)
+	}
+
+	close(start)
+	wg.Wait()
+
+	for i := range errs {
+		require.NoError(t, errs[i])
+		require.NotNil(t, results[i])
+		assert.NotZero(t, results[i].ID)
+	}
+	assert.Equal(t, int64(1), repo.batchCalls.Load())
+	assert.Equal(t, int64(2), repo.createCalls.Load())
 }
 
 func TestNextShortCodeDeterministicHex(t *testing.T) {

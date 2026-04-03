@@ -68,6 +68,51 @@ func TestMySQLRepositoryCreateReadAndUpdateStatusIntegration(t *testing.T) {
 	assert.Equal(t, created.Version+1, updated.Version)
 }
 
+func TestMySQLRepositoryCreateBatchIntegration(t *testing.T) {
+	// Description: repository batch create should persist multiple mappings and initialize count state for each row.
+	// Procedure: create three mappings through the batch API, then verify ids and count rows.
+	// Expectation: all mappings are inserted in one call, each gets an id, and each count row starts at zero.
+	env := mustInitStoreEnv(t)
+	repo := store.NewMySQLRepository(env.db)
+
+	createdAt := uint64(time.Now().UnixMilli())
+	created, err := repo.CreateBatch(context.Background(), []*domain.Mapping{
+		{
+			ShortCode: "itbatch001",
+			Status:    domain.StatusWorking,
+			LongURL:   "https://example.com/store-batch-1",
+			Version:   1,
+			CreatedAt: createdAt,
+			UpdatedAt: createdAt,
+		},
+		{
+			ShortCode: "itbatch002",
+			Status:    domain.StatusWorking,
+			LongURL:   "https://example.com/store-batch-2",
+			Version:   1,
+			CreatedAt: createdAt,
+			UpdatedAt: createdAt,
+		},
+		{
+			ShortCode: "itbatch003",
+			Status:    domain.StatusWorking,
+			LongURL:   "https://example.com/store-batch-3",
+			Version:   1,
+			CreatedAt: createdAt,
+			UpdatedAt: createdAt,
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, created, 3)
+
+	for _, mapping := range created {
+		assert.NotZero(t, mapping.ID)
+		assert.Equal(t, uint64(0), mustReadClickCount(t, env.db, mapping.ShortCode))
+		assert.Equal(t, 1, mustCountRows(t, env.db, "mapping", "short_code = ?", mapping.ShortCode))
+		assert.Equal(t, 1, mustCountRows(t, env.db, "surl_count", "short_code = ?", mapping.ShortCode))
+	}
+}
+
 func TestMySQLRepositoryDeleteArchivesAndRemovesActiveRowsIntegration(t *testing.T) {
 	// Description: repository delete should archive the mapping and remove active/count rows.
 	// Procedure: create one mapping, set a non-zero count, delete it, then check active reads, deleted history, and underlying table rows.

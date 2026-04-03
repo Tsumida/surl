@@ -20,6 +20,7 @@ var (
 
 type Repository interface {
 	Create(ctx context.Context, mapping *domain.Mapping) (*domain.Mapping, error)
+	CreateBatch(ctx context.Context, mappings []*domain.Mapping) ([]*domain.Mapping, error)
 	GetByID(ctx context.Context, id uint64) (*domain.Mapping, error)
 	GetDeletedByOriginID(ctx context.Context, originID uint64) (*domain.Mapping, error)
 	GetByShortCode(ctx context.Context, shortCode string) (*domain.Mapping, error)
@@ -38,28 +39,54 @@ func NewMySQLRepository(db *gorm.DB) Repository {
 }
 
 func (r *mysqlRepository) Create(ctx context.Context, mapping *domain.Mapping) (*domain.Mapping, error) {
+	created, err := r.CreateBatch(ctx, []*domain.Mapping{mapping})
+	if err != nil {
+		return nil, err
+	}
+	if len(created) != 1 {
+		return nil, fmt.Errorf("create batch returned %d rows for single mapping", len(created))
+	}
+	return created[0], nil
+}
+
+func (r *mysqlRepository) CreateBatch(ctx context.Context, mappings []*domain.Mapping) ([]*domain.Mapping, error) {
 	if r.db == nil {
 		return nil, fmt.Errorf("nil db")
 	}
-	row := fromDomain(mapping)
+	if len(mappings) == 0 {
+		return nil, nil
+	}
+
+	rows := make([]model.Mapping, 0, len(mappings))
+	for _, mapping := range mappings {
+		if mapping == nil {
+			return nil, fmt.Errorf("nil mapping in create batch")
+		}
+		rows = append(rows, fromDomain(mapping))
+	}
+
 	// SQL (txn):
-	//   1) INSERT INTO mapping (...) VALUES (...);
-	//   2) INSERT INTO surl_count (...) VALUES (..., click_count=0);
+	//   1) INSERT INTO mapping (...) VALUES (...), (...), ...;
+	//   2) INSERT INTO surl_count (...) VALUES (..., click_count=0), (...), ...;
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&row).Error; err != nil {
+		if err := tx.Create(&rows).Error; err != nil {
 			if isDuplicate(err) {
 				return ErrConflict
 			}
 			return err
 		}
-		count := model.SurlCount{
-			ShortCode:  row.ShortCode,
-			ClickCount: 0,
-			Version:    1,
-			CreatedAt:  row.CreatedAt,
-			UpdatedAt:  row.UpdatedAt,
+
+		counts := make([]model.SurlCount, 0, len(rows))
+		for _, row := range rows {
+			counts = append(counts, model.SurlCount{
+				ShortCode:  row.ShortCode,
+				ClickCount: 0,
+				Version:    1,
+				CreatedAt:  row.CreatedAt,
+				UpdatedAt:  row.UpdatedAt,
+			})
 		}
-		if err := tx.Create(&count).Error; err != nil {
+		if err := tx.Create(&counts).Error; err != nil {
 			if isDuplicate(err) {
 				return ErrConflict
 			}
@@ -70,9 +97,13 @@ func (r *mysqlRepository) Create(ctx context.Context, mapping *domain.Mapping) (
 		return nil, err
 	}
 
-	m := toDomain(row)
-	m.ClickCount = 0
-	return m, nil
+	created := make([]*domain.Mapping, 0, len(rows))
+	for _, row := range rows {
+		m := toDomain(row)
+		m.ClickCount = 0
+		created = append(created, m)
+	}
+	return created, nil
 }
 
 func (r *mysqlRepository) GetByID(ctx context.Context, id uint64) (*domain.Mapping, error) {
