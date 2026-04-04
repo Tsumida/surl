@@ -10,7 +10,7 @@ require (
 	github.com/prometheus/client_golang v1.15.1
 	github.com/redis/go-redis/v9 v9.0.2
 	github.com/stretchr/testify v1.11.1
-	github.com/tsumida/lunaship v0.0.0-20260402195142-bf6992be8355
+	github.com/tsumida/lunaship v0.0.0-20260403195305-98b16d82c178
 	go.opentelemetry.io/otel v1.42.0
 	go.opentelemetry.io/otel/sdk v1.42.0
 	go.opentelemetry.io/otel/trace v1.42.0

@@ -8,7 +8,13 @@ import (
 	"github.com/tsumida/surl/internal/surl/bizerr"
 	"github.com/tsumida/surl/internal/surl/domain"
 	"github.com/tsumida/surl/internal/surl/store"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	oteltrace "go.opentelemetry.io/otel/trace"
 )
+
+const createBatchTracerName = "github.com/tsumida/surl/internal/surl/app"
 
 type createRequest struct {
 	ctx       context.Context
@@ -43,6 +49,12 @@ func (b *createBatcher) enqueue(ctx context.Context, candidate *domain.Mapping) 
 	if b == nil {
 		return nil, fmt.Errorf("nil create batcher")
 	}
+	spanCtx, span := otel.Tracer(createBatchTracerName).Start(
+		ctx,
+		"create_batch.enqueue",
+		oteltrace.WithAttributes(attribute.String("surl.create.short_code", candidate.ShortCode)),
+	)
+	defer span.End()
 
 	req := createRequest{
 		ctx:       ctx,
@@ -52,15 +64,25 @@ func (b *createBatcher) enqueue(ctx context.Context, candidate *domain.Mapping) 
 
 	select {
 	case b.enqueueCh <- req:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-spanCtx.Done():
+		err := spanCtx.Err()
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
 	}
 
 	select {
 	case result := <-req.resultCh:
+		if result.err != nil {
+			span.RecordError(result.err)
+			span.SetStatus(codes.Error, result.err.Error())
+		}
 		return result.mapping, result.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-spanCtx.Done():
+		err := spanCtx.Err()
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
 	}
 }
 

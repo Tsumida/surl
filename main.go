@@ -112,6 +112,7 @@ func main() {
 			"log",
 			"redis",
 			"mysql",
+			"tracing",
 		),
 	)
 }

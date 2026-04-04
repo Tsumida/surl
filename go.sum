@@ -140,6 +140,8 @@ github.com/tsumida/lunaship v0.0.0-20260402180949-d1f217367677 h1:5wxNOCZDNApxlJ
 github.com/tsumida/lunaship v0.0.0-20260402180949-d1f217367677/go.mod h1:xJGytllde/iumdWl386oAzooziqacjKPCIK+uHTga08=
 github.com/tsumida/lunaship v0.0.0-20260402195142-bf6992be8355 h1:7iKYkvukl1WNA82hlmFaKSAk81v2W5hucjRvfz0Cvi8=
 github.com/tsumida/lunaship v0.0.0-20260402195142-bf6992be8355/go.mod h1:xJGytllde/iumdWl386oAzooziqacjKPCIK+uHTga08=
+github.com/tsumida/lunaship v0.0.0-20260403195305-98b16d82c178 h1:ADYEsA5Ufo8NC8LPiA4eHydbMCq0AZhG0PUaQy3LRt8=
+github.com/tsumida/lunaship v0.0.0-20260403195305-98b16d82c178/go.mod h1:xJGytllde/iumdWl386oAzooziqacjKPCIK+uHTga08=
 github.com/yuin/goldmark v1.4.13/go.mod h1:6yULJ656Px+3vBD8DxQVa3kxgyrAnzto9xy5taEt/CY=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=

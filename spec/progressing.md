@@ -3,6 +3,7 @@
 ## In progress
 - [] `/Create` endpoint performance improvement, see `spec/feature_perf_improve.md` for details.
 - [x] Added a buffered Kafka count producer that flushes every `500` events or `1s` to reduce `kafka producer queue full` during stress load.
+- [x] Added `scripts/run_stress_with_profile.sh` to wrap a stress command with `/pprof/start` and `/pprof/stop`, then copy dumped profile artifacts from the `surl` pod into `./tmp`.
 
 ## TODO
 - [] No negative caching leads to Redis error (in trace). We need to add `{"dummy_flag": true}` with 5mintue TTL to prevent this.

@@ -22,7 +22,9 @@ data:
     level = "warn"
 
     [app.trace]
-    enabled = false
+    enabled = true
+    otel_exporter_otlp_endpoint = "http://jaeger.tinyinfra.dev:4318"
+    otel_exporter_otlp_protocol = "http"
 
     [app.pprof]
     mode = "dynamic"
@@ -61,7 +63,9 @@ data:
     level = "warn"
 
     [app.trace]
-    enabled = false
+    enabled = true
+    otel_exporter_otlp_endpoint = "http://jaeger.tinyinfra.dev:4318"
+    otel_exporter_otlp_protocol = "http"
 
     [app.pprof]
     enabled = false

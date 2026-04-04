@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/IBM/sarama"
-	"github.com/tsumida/lunaship/infra"
 	lunakafka "github.com/tsumida/lunaship/kafka"
 	"github.com/tsumida/lunaship/log"
 	"github.com/tsumida/lunaship/module"
@@ -119,15 +118,6 @@ func run() error {
 
 	svc.Run(
 		context.Background(),
-		module.NewModuleWrapper(
-			"metrics",
-			"Init metrics server",
-			func(_ context.Context) error {
-				infra.InitMetricAsync(infra.PROMETHEUS_LISTEN_ADDR)
-				return nil
-			},
-			"log",
-		),
 		module.NewModuleWrapper(
 			"consumer",
 			"Start surl count consumer",
