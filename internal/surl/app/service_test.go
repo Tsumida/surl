@@ -40,16 +40,19 @@ func (c *fixedClock) Set(ms int64) {
 }
 
 type fakeRepo struct {
-	mu          sync.Mutex
-	nextID      uint64
-	active      map[uint64]*domain.Mapping
-	deleted     map[uint64]*domain.Mapping
-	createErr   error
-	createCalls atomic.Int64
-	batchErr    error
-	batchCalls  atomic.Int64
-	lookupCount atomic.Int64
-	lookupDelay time.Duration
+	mu           sync.Mutex
+	nextID       uint64
+	active       map[uint64]*domain.Mapping
+	deleted      map[uint64]*domain.Mapping
+	createErr    error
+	createCalls  atomic.Int64
+	batchErr     error
+	batchCalls   atomic.Int64
+	batchDelay   time.Duration
+	batchStarted chan int
+	batchRelease chan struct{}
+	lookupCount  atomic.Int64
+	lookupDelay  time.Duration
 }
 
 func newFakeRepo() *fakeRepo {
@@ -80,7 +83,19 @@ func (r *fakeRepo) Create(_ context.Context, mapping *domain.Mapping) (*domain.M
 }
 
 func (r *fakeRepo) CreateBatch(_ context.Context, mappings []*domain.Mapping) ([]*domain.Mapping, error) {
-	r.batchCalls.Add(1)
+	callNum := int(r.batchCalls.Add(1))
+	if r.batchStarted != nil {
+		select {
+		case r.batchStarted <- callNum:
+		default:
+		}
+	}
+	if callNum == 1 && r.batchRelease != nil {
+		<-r.batchRelease
+	}
+	if r.batchDelay > 0 {
+		time.Sleep(r.batchDelay)
+	}
 	if r.batchErr != nil {
 		return nil, r.batchErr
 	}

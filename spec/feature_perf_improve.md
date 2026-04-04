@@ -21,10 +21,7 @@ The QPS of the `/Create` is lower than expected (<140 QPS， latency p99=0.997s)
 - `/Create` commit once per request, leads to MySQL 1040 error (too many connections) while up to 512 concurrent client. A background batcher will imrpove this.  
 - We got 2.5k TPS with 256 clients, and 3.0k TPS with 512 clients.
 - TPS drops from 2.5k to 2.1k when we add an extra span for `enqueue()`. 
-
+- We gain 3.0k TPS (256 client) with trace sampling rate 0.001.
 
 ### Map
 - One kafka message per request at `/Map`
-
-# Verification 
-

@@ -115,7 +115,7 @@ func (b *createBatcher) start() {
 			pending := append([]createRequest(nil), batch...)
 			batch = batch[:0]
 			stopTimer()
-			b.flush(pending)
+			go b.flush(pending)
 		}
 
 		for {
@@ -162,11 +162,15 @@ func (b *createBatcher) flush(batch []createRequest) {
 		candidates = append(candidates, req.candidate)
 	}
 
-	created, err := b.svc.repo.CreateBatch(context.Background(), candidates)
+	batchCtx, batchSpan := b.startCreateBatchSpan(len(alive))
+	created, err := b.svc.repo.CreateBatch(batchCtx, candidates)
+	batchSpan.SetAttributes(attribute.Int("surl.create.created_rows", len(created)))
 	if err == nil {
 		if len(created) != len(alive) {
 			err = fmt.Errorf("create batch returned %d rows for %d requests", len(created), len(alive))
 		} else {
+			batchSpan.SetStatus(codes.Ok, "")
+			batchSpan.End()
 			for i, mapping := range created {
 				b.svc.cacheCreatedMapping(context.WithoutCancel(alive[i].ctx), mapping)
 				alive[i].resultCh <- createResult{mapping: mapping}
@@ -174,6 +178,14 @@ func (b *createBatcher) flush(batch []createRequest) {
 			return
 		}
 	}
+	if err != nil {
+		batchSpan.RecordError(err)
+		batchSpan.SetStatus(codes.Error, err.Error())
+	}
+	if err == store.ErrConflict {
+		batchSpan.SetAttributes(attribute.Bool("surl.create.fallback_single", true))
+	}
+	batchSpan.End()
 
 	if err == store.ErrConflict {
 		for _, req := range alive {
@@ -186,4 +198,12 @@ func (b *createBatcher) flush(batch []createRequest) {
 	for _, req := range alive {
 		req.resultCh <- createResult{err: err}
 	}
+}
+
+func (b *createBatcher) startCreateBatchSpan(batchSize int) (context.Context, oteltrace.Span) {
+	return otel.Tracer(createBatchTracerName).Start(
+		context.Background(),
+		"create_batch.repo_create_batch",
+		oteltrace.WithAttributes(attribute.Int("surl.create.batch_size", batchSize)),
+	)
 }
